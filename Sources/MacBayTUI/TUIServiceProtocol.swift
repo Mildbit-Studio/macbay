@@ -15,6 +15,7 @@ public protocol TUIServiceProtocol: Sendable {
     func executeRepair(plan: RepairPlan, force: Bool) throws -> RepairExecutionResult
     func previewRollback(finding: DoctorFinding) throws -> RepairJournalRecord
     func executeRollback(record: RepairJournalRecord) throws -> RepairExecutionResult
+    func loadRecoverySnapshot() throws -> RecoverySnapshot
     func loadStatus() throws -> StatusReport
     func loadScan() throws -> ScanReport
     func loadDoctor(volumePath: String?) throws -> DoctorReport
@@ -71,5 +72,8 @@ public extension TUIServiceProtocol {
     func executeRepair(plan: RepairPlan, force: Bool) throws -> RepairExecutionResult { throw MacBayError.unsupportedOperation("Repair is unavailable") }
     func previewRollback(finding: DoctorFinding) throws -> RepairJournalRecord { throw MacBayError.unsupportedOperation("No supported repair journal is available") }
     func executeRollback(record: RepairJournalRecord) throws -> RepairExecutionResult { throw MacBayError.unsupportedOperation("Rollback is unavailable") }
+    func loadRecoverySnapshot() throws -> RecoverySnapshot {
+        RecoverySnapshot(doctor: try loadDoctor(volumePath: nil), items: [])
+    }
     func availableBytes(atPath path: String) -> UInt64? { nil }
 }

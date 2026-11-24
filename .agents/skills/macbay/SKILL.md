@@ -37,6 +37,7 @@ Use the `mb` CLI (or its alias `macbay`) for storage-aware Mac maintenance. Pref
      }
    }
    ```
+17. **TUI Recovery Center**: In the TUI, Home → Recovery Center (or `b` in Diagnosis) groups interrupted repair, adopt, move/restore, and update workflow state. Only repair rollback executes in the TUI: it opens the existing journal-validated preview and requires a separate confirmation. Other states are read-only and show the exact CLI retry, finish, or `mb doctor --fix` command. Inspecting or cancelling changes nothing. After an action, refresh diagnosis and history. Never claim an interrupted operation is safe to roll back without the operation-specific preview.
 
 ## Common workflows
 

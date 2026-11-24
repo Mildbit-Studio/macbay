@@ -122,7 +122,7 @@ final class TUIUsabilityTests: XCTestCase {
         app.handleKey(.right); app.handleKey(.enter)
         wait(app) { !app.state.isMutating && !app.state.isLoading }
         XCTAssertTrue(app.renderString().contains("conditions changed"))
-        XCTAssertTrue(app.renderString().contains("Recheck diagnosis"))
+        XCTAssertTrue(app.renderString().contains("Back to Diagnosis"))
         let (late, delayed) = recoveryFixture()
         delayed.artificialDelay = 0.15
         late.handleKey(.char("p")); late.handleKey(.escape)
@@ -138,18 +138,44 @@ final class TUIUsabilityTests: XCTestCase {
         let item = DockedItem(name: finding.name, sourcePath: finding.paths[0], externalPath: finding.paths[1], sizeBytes: 100, kind: .application, dockedAt: "")
         let record = RepairJournalRecord(id: "fixture", appName: item.name, localPath: item.sourcePath, externalPath: item.externalPath, backupPath: "/Volumes/SSD/backup", stagingPath: "/Volumes/SSD/staging", localBackupPath: "/Applications/backup", volumePath: "/Volumes/SSD", phase: .staged, timestamp: "", originalManifestItem: item)
         service.rollbackRecord = record
+        service.recoverySnapshotToReturn = RecoverySnapshot(
+            doctor: service.doctorToReturn,
+            items: [RecoveryItem(
+                id: "repair|fixture|/Volumes/SSD",
+                source: .repair,
+                name: finding.name,
+                phase: record.phase.rawValue,
+                detail: "Interrupted repair",
+                paths: [record.localPath, record.externalPath, record.backupPath],
+                volumePath: record.volumePath,
+                capability: .rollback,
+                guidance: "Review the rollback journal",
+                doctorFinding: finding
+            )]
+        )
         app.loadDoctor(force: true)
         wait(app) { !app.state.isLoading }
+
         app.handleKey(.enter); app.handleKey(.char("b"))
+        wait(app) { !app.state.isLoading }
+        XCTAssertEqual(app.state.currentScreen, .recoveryList)
+        XCTAssertEqual(app.state.recoveryItems.count, 1)
+
+        app.handleKey(.enter)
+        XCTAssertEqual(app.state.currentScreen, .recoveryDetail(service.recoverySnapshotToReturn!.items[0]))
+
+        app.handleKey(.enter)
         wait(app) { !app.state.isLoading }
         XCTAssertEqual(service.rollbackExecutions, 0)
         XCTAssertTrue(app.renderString().contains("Confirm rollback"))
-        app.handleKey(.enter)
+        app.handleKey(.enter) // Default Cancel
         XCTAssertEqual(service.rollbackExecutions, 0)
-        app.handleKey(.char("b"))
+        XCTAssertEqual(app.state.currentScreen, .recoveryDetail(service.recoverySnapshotToReturn!.items[0]))
+
+        app.handleKey(.enter)
         wait(app) { !app.state.isLoading }
         app.handleKey(.right); app.handleKey(.enter)
-        wait(app) { !app.state.isMutating }
+        wait(app) { !app.state.isMutating && !app.state.isLoading }
         XCTAssertEqual(service.rollbackExecutions, 1)
         // Real adapter must reject a stale/missing journal before touching paths.
         XCTAssertThrowsError(try DefaultTUIService().executeRollback(record: record))
