@@ -11,8 +11,8 @@ Validated on 2026-11-07 with Swift 6.4.2 and the macOS 27.2 SDK. The application
 
 ## Verification
 
-- Swift: **719 passing tests** — MacBayKit 509, MacBayTUI 135, MacBayGUI 75. The safe-runner exclusions omit 14 legacy CLI tests that discover physical drives.
-- Packaging: **6 passing tests**.
+- Swift: **727 passing tests** — MacBayKit 509, MacBayTUI 143, MacBayGUI 75. The safe-runner exclusions omit 14 legacy CLI tests that discover physical drives.
+- Packaging: **12 passing tests**.
 - Failure fixtures cover copy/verification/link/rollback failures, partial backup deletion, failed journal/manifest writes, stale plans, unavailable/replaced/read-only drives, open files, redirected cleanup paths, exact simulator selection, and restoration of newly moved Xcode data.
 - Native AppKit window QA covers light/dark Developer Data, the 800 × 580 minimum, setup/review/result sheets within the visible screen, native sidebar frame transitions, and accessible review paths and removal acknowledgments. Offscreen raster captures do not fully reproduce AppKit materials; accessibility inspection confirms the actual review content.
 - The Release app reports 1.10.0, links against SDK 27.2 with minimum 13.0, passes code-signature verification, and packages into a checksum-verified local DMG.

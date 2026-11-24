@@ -1,51 +1,243 @@
 name: Release
 
-# Releases are cut by tagging a commit on main. Homebrew builds macbay from the
-# tagged source, so the tag is what users actually install.
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag on main
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
-    name: Build and publish release
-    runs-on: macos-14
-
+    name: Sign, notarize, and publish MacBay
+    runs-on: macos-26
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+      commit: ${{ steps.metadata.outputs.commit }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_15.4.app
-
-      - name: Show Swift version
-        run: swift --version
-
-      - name: Build release binaries
-        run: swift build -c release
-
-      - name: Verify the tagged binaries run
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify stable version and release branch
+        id: metadata
         run: |
-          .build/release/mb --version
-          .build/release/macbay --version
-
-      # The tag must match the version the CLI reports, otherwise `brew upgrade`
-      # installs a binary that disagrees with the release it came from.
-      - name: Check the tag matches the reported version
-        run: |
-          tag_version="${GITHUB_REF_NAME#v}"
-          cli_version="$(.build/release/mb --version)"
-          if [ "$tag_version" != "$cli_version" ]; then
-            echo "Tag ${GITHUB_REF_NAME} reports version ${cli_version}" >&2
-            echo "Update the version in Sources/macbay/main.swift or retag." >&2
+          version="$(python3 scripts/read-version.py)"
+          if [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "The release tag and shared app/CLI version must agree." >&2
             exit 1
           fi
-
-      - name: Publish the GitHub release
+          git merge-base --is-ancestor HEAD origin/main
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Require distribution credentials
+        env:
+          MACBAY_CERTIFICATE_P12_BASE64: ${{ secrets.MACBAY_CERTIFICATE_P12_BASE64 }}
+          MACBAY_CERTIFICATE_PASSWORD: ${{ secrets.MACBAY_CERTIFICATE_PASSWORD }}
+          MACBAY_SIGNING_IDENTITY: ${{ secrets.MACBAY_SIGNING_IDENTITY }}
+          MACBAY_NOTARY_KEY_P8_BASE64: ${{ secrets.MACBAY_NOTARY_KEY_P8_BASE64 }}
+          MACBAY_NOTARY_KEY_ID: ${{ secrets.MACBAY_NOTARY_KEY_ID }}
+          MACBAY_NOTARY_ISSUER: ${{ secrets.MACBAY_NOTARY_ISSUER }}
+        run: |
+          missing=0
+          for key in MACBAY_CERTIFICATE_P12_BASE64 MACBAY_CERTIFICATE_PASSWORD MACBAY_SIGNING_IDENTITY MACBAY_NOTARY_KEY_P8_BASE64 MACBAY_NOTARY_KEY_ID MACBAY_NOTARY_ISSUER; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "Missing GitHub Actions secret: $key" >&2
+              missing=1
+            fi
+          done
+          if [[ "$missing" == 1 ]]; then
+            echo "No public release was created. See docs/releasing-1.10.md." >&2
+            exit 1
+          fi
+      - name: Verify all products and hardware-free tests
+        run: |
+          bash scripts/test-safe.sh
+          python3 -m unittest discover -s Tests/PackagingTests -v
+          swift build -c release
+          bin_dir="$(swift build -c release --show-bin-path)"
+          version="$(python3 scripts/read-version.py)"
+          test "$("$bin_dir/mb" --version)" = "$version"
+          test "$("$bin_dir/macbay" --version)" = "$version"
+          test "$("$bin_dir/MacBayApp" --version)" = "$version"
+      - name: Import temporary signing credentials
+        env:
+          MACBAY_CERTIFICATE_P12_BASE64: ${{ secrets.MACBAY_CERTIFICATE_P12_BASE64 }}
+          MACBAY_CERTIFICATE_PASSWORD: ${{ secrets.MACBAY_CERTIFICATE_PASSWORD }}
+          MACBAY_NOTARY_KEY_P8_BASE64: ${{ secrets.MACBAY_NOTARY_KEY_P8_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          for name, value in [("macbay-signing.p12", "MACBAY_CERTIFICATE_P12_BASE64"),
+                              ("macbay-notary.p8", "MACBAY_NOTARY_KEY_P8_BASE64")]:
+              path = root / name
+              path.write_bytes(base64.b64decode(os.environ[value], validate=True))
+              path.chmod(0o600)
+          PY
+          password="$(openssl rand -base64 32)"
+          echo "::add-mask::$password"
+          keychain="$RUNNER_TEMP/macbay-signing.keychain-db"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/macbay-signing.p12" -P "$MACBAY_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+      - name: Build signed and notarized DMG
+        env:
+          MACBAY_SIGNING_IDENTITY: ${{ secrets.MACBAY_SIGNING_IDENTITY }}
+          MACBAY_NOTARY_KEY_FILE: ${{ runner.temp }}/macbay-notary.p8
+          MACBAY_NOTARY_KEY_ID: ${{ secrets.MACBAY_NOTARY_KEY_ID }}
+          MACBAY_NOTARY_ISSUER: ${{ secrets.MACBAY_NOTARY_ISSUER }}
+          MACBAY_BUILD_NUMBER: ${{ github.run_number }}
+        run: bash scripts/build-app.sh --distribution
+      - name: Publish verified release assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" --verify-tag --generate-notes
+        run: |
+          version="$(python3 scripts/read-version.py)"
+          dmg=".build/gui/MacBay-${version}-arm64.dmg"
+          dmg_name="$(basename "$dmg")"
+          metadata=".build/gui/MacBay-${version}-build.json"
+          test -f "$dmg"
+          python3 - "$version" "$metadata" <<'PYMETA'
+          import json, pathlib, subprocess, sys
+          pathlib.Path(sys.argv[2]).write_text(json.dumps({"version": sys.argv[1], "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()}, indent=2) + "\n")
+          PYMETA
+          mkdir -p "$RUNNER_TEMP/existing-release" "$RUNNER_TEMP/verified-release"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if gh release download "$RELEASE_TAG" --pattern "MacBay-${version}-build.json" --dir "$RUNNER_TEMP/existing-release"; then
+              python3 - "$metadata" "$RUNNER_TEMP/existing-release/MacBay-${version}-build.json" <<'PYMETA'
+          import json, pathlib, sys
+          if json.loads(pathlib.Path(sys.argv[1]).read_text()) != json.loads(pathlib.Path(sys.argv[2]).read_text()):
+              raise SystemExit("Existing release belongs to another commit. No assets were replaced.")
+          PYMETA
+            else
+              draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)"
+              count="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets | length')"
+              if [[ "$draft" != true || "$count" != 0 ]]; then
+                echo "Existing release has no verified build metadata. Inspect it manually; no assets were replaced." >&2
+                exit 1
+              fi
+              gh release upload "$RELEASE_TAG" "$metadata"
+            fi
+          else
+            gh release create "$RELEASE_TAG" "$metadata" --draft --verify-tag --generate-notes
+          fi
+          names="$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')"
+          if ! grep -Fxq "$dmg_name" <<< "$names"; then gh release upload "$RELEASE_TAG" "$dmg"; fi
+          # Derive the checksum from the retained remote DMG, including on partial-upload retries.
+          gh release download "$RELEASE_TAG" --pattern "$dmg_name" --dir "$RUNNER_TEMP/verified-release"
+          verified="$RUNNER_TEMP/verified-release/$dmg_name"
+          hdiutil verify "$verified"
+          codesign --verify --strict "$verified"
+          xcrun stapler validate "$verified"
+          (cd "$RUNNER_TEMP/verified-release" && shasum -a 256 "$dmg_name" > "$dmg_name.sha256")
+          if grep -Fxq "$dmg_name.sha256" <<< "$names"; then
+            gh release download "$RELEASE_TAG" --pattern "$dmg_name.sha256" --dir "$RUNNER_TEMP/existing-release"
+            cmp "$RUNNER_TEMP/verified-release/$dmg_name.sha256" "$RUNNER_TEMP/existing-release/$dmg_name.sha256"
+          else
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/verified-release/$dmg_name.sha256"
+          fi
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease=false
+      - name: Remove temporary credentials
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/macbay-signing.keychain-db" ]]; then security delete-keychain "$RUNNER_TEMP/macbay-signing.keychain-db"; fi
+          rm -f "$RUNNER_TEMP/macbay-signing.p12" "$RUNNER_TEMP/macbay-notary.p8"
+
+  homebrew:
+    name: Prepare Homebrew formula pull request
+    needs: release
+    runs-on: macos-26
+    permissions:
+      contents: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      VERSION: ${{ needs.release.outputs.version }}
+      RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+    steps:
+      - name: Require narrowly scoped tap credential
+        env:
+          GH_TOKEN: ${{ secrets.MACBAY_TAP_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "The release remains published. Add MACBAY_TAP_TOKEN with contents and pull-request write access to thingk0/homebrew-tap, then rerun this job." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: thingk0/homebrew-tap
+          path: tap
+          token: ${{ secrets.MACBAY_TAP_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare or reuse release branch
+        run: |
+          branch="automation/macbay-v${VERSION}"
+          if git -C tap ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+            git -C tap fetch origin "$branch"
+            git -C tap switch -C "$branch" FETCH_HEAD
+          else
+            git -C tap switch -c "$branch"
+          fi
+          echo "TAP_BRANCH=$branch" >> "$GITHUB_ENV"
+      - name: Verify immutable source and update formula
+        run: |
+          archive="$RUNNER_TEMP/macbay-source.tar.gz"
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
+            "https://github.com/Mildbit-Studio/macbay/archive/${RELEASE_COMMIT}.tar.gz" -o "$archive"
+          python3 scripts/prepare-tap-update.py --version "$VERSION" --commit "$RELEASE_COMMIT" \
+            --archive "$archive" --formula tap/Formula/macbay.rb --body-file "$RUNNER_TEMP/macbay-tap-pr.md"
+          if ! git -C tap diff --quiet -- Formula/macbay.rb; then
+            git -C tap add Formula/macbay.rb
+            git -C tap -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "chore(formula): update macbay to ${VERSION}"
+          fi
+      - name: Audit, install, and test before publishing the PR
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew tap thingk0/tap "$GITHUB_WORKSPACE/tap"
+          brew audit --strict thingk0/tap/macbay
+          brew install --build-from-source thingk0/tap/macbay
+          brew test thingk0/tap/macbay
+          test "$(mb --version)" = "$VERSION"
+          test "$(macbay --version)" = "$VERSION"
+      - name: Publish or reuse the formula PR
+        env:
+          GH_TOKEN: ${{ secrets.MACBAY_TAP_TOKEN }}
+        run: |
+          if git -C tap diff --quiet origin/main...HEAD -- Formula/macbay.rb; then
+            echo "The formula already matches this release."
+            exit 0
+          fi
+          git -C tap -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$TAP_BRANCH"
+          existing="$(gh pr list --repo thingk0/homebrew-tap --state open --head "$TAP_BRANCH" --json url --jq '.[0].url // empty')"
+          if [[ -n "$existing" ]]; then
+            gh pr edit "$existing" --title "chore(formula): update macbay to ${VERSION}" --body-file "$RUNNER_TEMP/macbay-tap-pr.md"
+            echo "$existing"
+          else
+            gh pr create --repo thingk0/homebrew-tap --base main --head "$TAP_BRANCH" \
+              --title "chore(formula): update macbay to ${VERSION}" --body-file "$RUNNER_TEMP/macbay-tap-pr.md"
+          fi
