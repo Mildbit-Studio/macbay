@@ -154,9 +154,11 @@ public struct BundleMigrator {
                 at: destination.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
+            let verification = try CopyVerification(original: source, fileManager: fileManager)
             do {
                 progress?(.copying)
                 try runDitto(from: source, to: destination, totalBytes: sizeBytes, progress: progress)
+                try verification.requireComplete(copy: destination)
                 progress?(.verifyingSignature)
                 try verifyCodeSignature(at: destination)
             } catch {
@@ -168,25 +170,8 @@ public struct BundleMigrator {
 
             // 7. 심볼릭 링크
             progress?(.updatingLink)
-            let backup = source.deletingLastPathComponent().appendingPathComponent(
-                ".\(source.lastPathComponent).macbay-\(UUID().uuidString)"
-            )
-            try fileManager.moveItemPreservingPermissions(at: source, to: backup)
-            do {
-                try fileManager.createSymbolicLink(atPath: source.path, withDestinationPath: destination.path)
-                try fileManager.removeItemMakingWritable(at: backup)
-            } catch {
-                if fileManager.fileExists(atPath: source.path) {
-                    try? fileManager.removeItemMakingWritable(at: source)
-                }
-                if fileManager.fileExists(atPath: backup.path), !fileManager.fileExists(atPath: source.path) {
-                    try? fileManager.moveItemPreservingPermissions(at: backup, to: source)
-                }
-                if fileManager.fileExists(atPath: destination.path) {
-                    try? fileManager.removeItemMakingWritable(at: destination)
-                }
-                throw error
-            }
+            let replacement = SourceLinkReplacement(source: source, destination: destination, fileManager: fileManager)
+            try replacement.install(verifying: verification)
 
             // 8. manifest 저장
             progress?(.savingManifest)
@@ -198,10 +183,18 @@ public struct BundleMigrator {
                 kind: .application,
                 dockedAt: macBayTimestamp()
             )
-            try manifestStore.updating(on: volume) { manifest in
-                manifest.items.removeAll { $0.sourcePath == item.sourcePath }
-                manifest.items.append(item)
+            do {
+                try manifestStore.updating(on: volume) { manifest in
+                    manifest.items.removeAll { $0.sourcePath == item.sourcePath }
+                    manifest.items.append(item)
+                }
+            } catch {
+                // The verified copy is linked and usable; do not leave a hidden duplicate behind.
+                try? replacement.removeBackup()
+                throw error
             }
+            // Recorded first, so a backup that cannot be removed still leaves a managed app.
+            try replacement.removeBackup()
 
             // 9. Dock 갱신
             progress?(.refreshingDock)
@@ -288,15 +281,22 @@ public struct BundleMigrator {
             // 실행 직전에 내장 볼륨 여유 공간을 다시 확인하고, 부족하면 복사 전에 중단한다.
             try spaceEstimator.requireSufficientSpace(copyBytes: sizeBytes, destinationVolume: internalVolume)
 
+            let target = RestoreTarget(source, fileManager: fileManager)
+            guard target.linkDestination == linkDestination else {
+                throw MacBayError.unsupportedOperation("The link at \(source.path) changed before the restore started.")
+            }
+            let verification = try CopyVerification(original: destination, fileManager: fileManager)
             let restored = source.deletingLastPathComponent().appendingPathComponent(
                 ".\(source.lastPathComponent).macbay-restore-\(UUID().uuidString)"
             )
             try fileManager.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
             progress?(.copying)
-            try runDitto(from: destination, to: restored, totalBytes: sizeBytes, progress: progress)
             do {
+                try runDitto(from: destination, to: restored, totalBytes: sizeBytes, progress: progress)
+                try verification.requireComplete(copy: restored)
                 progress?(.verifyingSignature)
                 try verifyCodeSignature(at: restored)
+                try verification.requireUnchanged(original: destination)
             } catch {
                 try? fileManager.removeItemMakingWritable(at: restored)
                 throw error
@@ -305,19 +305,20 @@ public struct BundleMigrator {
             // 기존 링크를 제거한 뒤 복원본 이동이 실패하면 /Applications에서 앱이 사라진다.
             // 이 경우 원래 링크를 되살려 외장 원본으로 다시 연결한다.
             progress?(.updatingLink)
-            try fileManager.removeItem(at: source)
             do {
-                try fileManager.moveItemPreservingPermissions(at: restored, to: source)
+                try target.removeLink()
+                do {
+                    try fileManager.moveItemPreservingPermissions(at: restored, to: source)
+                } catch {
+                    target.reinstateLink()
+                    throw error
+                }
             } catch {
                 try? fileManager.removeItemMakingWritable(at: restored)
-                if !fileManager.fileExists(atPath: source.path) {
-                    try? fileManager.createSymbolicLink(
-                        atPath: source.path,
-                        withDestinationPath: linkDestination
-                    )
-                }
                 throw error
             }
+            // An app may have written through the link just before it was replaced.
+            try verification.requireUnchangedAfterRestore(original: destination, restored: source)
             try fileManager.removeItemMakingWritable(at: destination)
 
             if let volume = targetVolume {

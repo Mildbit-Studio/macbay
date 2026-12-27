@@ -17,9 +17,12 @@ struct SourceLinkReplacement {
         )
     }
 
-    func install() throws {
+    /// Swaps the original for a link. The original is checked after it has been
+    /// renamed, so a file changed during the copy puts it back instead of deleting it.
+    func install(verifying verification: CopyVerification) throws {
         try fileManager.moveItemPreservingPermissions(at: source, to: backup)
         do {
+            try verification.requireUnchanged(original: backup)
             try fileManager.createSymbolicLink(atPath: source.path, withDestinationPath: destination.path)
         } catch {
             let linkError = error
