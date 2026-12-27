@@ -11,11 +11,12 @@ public final class TUIApp: @unchecked Sendable {
         case history
         case undoPreview
         case doctor
+        case recovery
+        case recoverySnapshot
         case explorer
         case explorerRefresh
         case preview
         case adoptPlan
-        case recovery
 
         var loadingMessage: String {
             switch self {
@@ -37,6 +38,7 @@ public final class TUIApp: @unchecked Sendable {
             case .preview:
                 return "Preparing dry-run preview…"
             case .recovery: return "Preparing recovery preview…"
+            case .recoverySnapshot: return "Collecting interrupted operations…"
             case .adoptPlan:
                 return "Preparing adoption plan…"
             }
@@ -243,6 +245,51 @@ public final class TUIApp: @unchecked Sendable {
                 self.state.doctorLoaded = true
                 self.lock.unlock()
             } catch {
+                self.recordRequestError(error)
+            }
+        }
+    }
+
+    public func loadRecovery(force: Bool = false) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard force || !state.recoveryLoaded else { return }
+        state.recoveryLoading = true
+
+        enqueueRequest(.recoverySnapshot, force: force) { [weak self] in
+            guard let self else { return }
+            do {
+                let snapshot = try self.service.loadRecoverySnapshot()
+                self.lock.lock()
+                self.state.cachedDoctor = snapshot.doctor
+                self.state.doctorLoaded = true
+                self.state.recoveryItems = snapshot.items
+                self.state.recoveryLoaded = true
+                self.state.recoveryLoading = false
+                self.state.recoveryListIndex = min(
+                    self.state.recoveryListIndex,
+                    max(0, snapshot.items.count - 1)
+                )
+                self.state.recoveryListScrollOffset = min(
+                    self.state.recoveryListScrollOffset,
+                    self.state.recoveryListIndex
+                )
+                if let finding = self.state.recoveryPendingFocusFinding {
+                    let index = snapshot.items.firstIndex { item in
+                        guard let itemFinding = item.doctorFinding else { return false }
+                        return itemFinding.name == finding.name && itemFinding.paths == finding.paths
+                    }
+                    if let index {
+                        self.state.recoveryListIndex = index
+                        self.state.recoveryListScrollOffset = index
+                    }
+                    self.state.recoveryPendingFocusFinding = nil
+                }
+                self.lock.unlock()
+            } catch {
+                self.lock.lock()
+                self.state.recoveryLoading = false
+                self.lock.unlock()
                 self.recordRequestError(error)
             }
         }
@@ -508,8 +555,19 @@ public final class TUIApp: @unchecked Sendable {
         switch state.currentScreen {
         case .doctorSummary, .doctorFindingDetail:
             loadDoctor(force: true)
+        case .recoveryList, .recoveryDetail:
+            loadRecovery(force: true)
         default:
-            state.doctorLoaded = false
+            let recoveryWasOpen = state.navigationStack.contains {
+                if case .recoveryList = $0 { return true }
+                return false
+            }
+            if recoveryWasOpen {
+                loadRecovery(force: true)
+            } else {
+                state.doctorLoaded = false
+                state.recoveryLoaded = false
+            }
         }
     }
 
@@ -558,6 +616,8 @@ public final class TUIApp: @unchecked Sendable {
             paths = [plan.volumeURL.path, plan.externalURL.path]
         case .recovery(.rollback(let record)):
             paths = [record.volumePath, record.externalPath]
+        case .recoveryDetail(let item):
+            paths = [item.volumePath].compactMap { $0 } + item.paths
         default:
             return false
         }
@@ -692,6 +752,10 @@ public final class TUIApp: @unchecked Sendable {
             handleDoctorFindingDetailKey(key)
         case .recovery(let view):
             handleRecoveryKey(key, view: view)
+        case .recoveryList:
+            handleRecoveryListKey(key)
+        case .recoveryDetail(let item):
+            handleRecoveryDetailKey(key, item: item)
         }
     }
 
@@ -700,7 +764,7 @@ public final class TUIApp: @unchecked Sendable {
         case .up, .char("k"), .char("K"):
             state.homeMenuIndex = max(0, state.homeMenuIndex - 1)
         case .down, .char("j"), .char("J"):
-            state.homeMenuIndex = min(7, state.homeMenuIndex + 1)
+            state.homeMenuIndex = min(8, state.homeMenuIndex + 1)
         case .char("q"), .char("Q"):
             shouldExit = true
         case .char("r"), .char("R"):
@@ -732,6 +796,8 @@ public final class TUIApp: @unchecked Sendable {
                 state.pushScreen(.historyList)
                 loadHistory(force: true)
             case 7:
+                openRecoveryCenter()
+            case 8:
                 shouldExit = true
             default:
                 break
@@ -2630,6 +2696,8 @@ public final class TUIApp: @unchecked Sendable {
             shouldExit = true
         case .char("r"), .char("R"):
             loadDoctor(force: true)
+        case .char("b"):
+            openRecoveryCenter()
         case .up, .char("k"), .char("K"):
             if state.doctorListIndex > 0 {
                 state.doctorListIndex -= 1
@@ -2664,19 +2732,102 @@ public final class TUIApp: @unchecked Sendable {
         case .char("p") where finding.code == .localDataDetected:
             prepareRecovery { .comparison(try self.service.compareRepair(finding: finding)) }
         case .char("b") where finding.code == .incompleteOperation:
-            prepareRecovery { .rollback(try self.service.previewRollback(finding: finding)) }
+            openRecoveryCenter(focusFinding: finding)
         default: break
         }
     }
 
-    private func prepareRecovery(_ work: @escaping () throws -> RecoveryView) {
+    private func openRecoveryCenter(focusFinding: DoctorFinding? = nil) {
+        guard !state.isMutating else { return }
+        if let focusFinding {
+            state.recoveryPendingFocusFinding = focusFinding
+            state.recoveryListIndex = 0
+            state.recoveryListScrollOffset = 0
+        }
+        if case .recoveryList = state.currentScreen {
+            return
+        }
+        state.pushScreen(.recoveryList)
+        state.detailScrollOffset = 0
+        if focusFinding != nil || !state.recoveryLoaded {
+            loadRecovery(force: true)
+        }
+    }
+
+    private func handleRecoveryListKey(_ key: Key) {
+        let items = state.recoveryItems
+        let listHeight = listRowCapacity(for: .recoveryList)
+
+        switch key {
+        case .escape:
+            state.popScreen()
+        case .char("q"), .char("Q"):
+            shouldExit = true
+        case .char("r"), .char("R"):
+            loadRecovery(force: true)
+        case .up, .char("k"), .char("K"):
+            guard !items.isEmpty else { return }
+            if state.recoveryListIndex > 0 {
+                state.recoveryListIndex -= 1
+                if state.recoveryListIndex < state.recoveryListScrollOffset {
+                    state.recoveryListScrollOffset = state.recoveryListIndex
+                }
+            }
+        case .down, .char("j"), .char("J"):
+            guard !items.isEmpty else { return }
+            if state.recoveryListIndex < items.count - 1 {
+                state.recoveryListIndex += 1
+                if state.recoveryListIndex >= state.recoveryListScrollOffset + listHeight {
+                    state.recoveryListScrollOffset = state.recoveryListIndex - listHeight + 1
+                }
+            }
+        case .enter:
+            guard items.indices.contains(state.recoveryListIndex) else { return }
+            state.pushScreen(.recoveryDetail(items[state.recoveryListIndex]))
+        default:
+            break
+        }
+    }
+
+    private func handleRecoveryDetailKey(_ key: Key, item: RecoveryItem) {
+        switch key {
+        case .escape:
+            state.popScreen()
+        case .up, .char("k"), .char("K"):
+            scrollDetail(by: -1)
+        case .down, .char("j"), .char("J"):
+            scrollDetail(by: 1)
+        case .char("r"), .char("R"):
+            state.popScreen()
+            loadRecovery(force: true)
+        case .enter where !item.capability.isTUIRollback:
+            state.popScreen()
+        case .enter where item.capability.isTUIRollback,
+             .char("b") where item.capability.isTUIRollback:
+            guard let finding = item.doctorFinding else { return }
+            prepareRecovery(refreshHint: "Refresh the Recovery Center and review a new preview before retrying. No changes have been made.") {
+                .rollback(try self.service.previewRollback(finding: finding))
+            }
+        default:
+            break
+        }
+    }
+
+    private func prepareRecovery(
+        refreshHint: String = "Refresh diagnosis before retrying. No changes have been made.",
+        _ work: @escaping () throws -> RecoveryView
+    ) {
         guard !state.isMutating, !state.isLoading else { return }
         let origin = state.currentScreen
+        state.recoveryReturnToCenter = state.navigationStack.contains {
+            if case .recoveryList = $0 { return true }
+            return false
+        }
         enqueueRequest(.recovery) { [weak self] in
             guard let self else { return }
             let view: RecoveryView
             do { view = try work() }
-            catch { view = .result(self.describe(error: error)) }
+            catch { view = .result("\(self.describe(error: error))\n\(refreshHint)") }
             self.lock.lock()
             defer { self.lock.unlock() }
             // A user can navigate away while a read-only plan is loading.
@@ -2688,7 +2839,13 @@ public final class TUIApp: @unchecked Sendable {
 
     private func handleRecoveryKey(_ key: Key, view: RecoveryView) {
         switch key {
-        case .escape: state.popScreen(); state.recoveryFocus = 0
+        case .escape:
+            if case .result = view {
+                leaveRecoveryResult()
+                return
+            }
+            state.popScreen()
+            state.recoveryFocus = 0
         case .up, .char("k"): scrollDetail(by: -1)
         case .down, .char("j"): scrollDetail(by: 1)
         case .left: state.recoveryFocus = max(0, state.recoveryFocus - 1)
@@ -2700,6 +2857,10 @@ public final class TUIApp: @unchecked Sendable {
             state.recoveryFocus = (state.recoveryFocus + 1) % (maximum + 1)
         case .enter:
             guard !state.isLoading else { return }
+            if case .result = view {
+                leaveRecoveryResult()
+                return
+            }
             if state.recoveryFocus == 0 { state.popScreen(); return }
             switch view {
             case .comparison(let comparison):
@@ -2711,17 +2872,29 @@ public final class TUIApp: @unchecked Sendable {
                 executeRecovery(view: view, appName: plan.appName)
             case .rollback(let record): executeRecovery(view: view, appName: record.appName)
             case .result:
-                state.currentScreen = .doctorSummary
-                state.navigationStack = [.home]
-                state.detailScrollOffset = 0
-                loadDoctor(force: true)
+                break
             }
         default: break
         }
     }
 
+    private func leaveRecoveryResult() {
+        let target: TUIScreen = state.recoveryReturnToCenter ? .recoveryList : .doctorSummary
+        state.navigationStack = [.home]
+        state.currentScreen = target
+        state.detailScrollOffset = 0
+        state.recoveryFocus = 0
+        if case .recoveryList = target {
+            loadRecovery(force: true)
+        } else {
+            loadDoctor(force: true)
+        }
+        loadHistory(force: true)
+    }
+
     private func executeRecovery(view: RecoveryView, appName: String) {
         guard !state.isMutating, !state.isLoading else { return }
+        let returnToCenter = state.recoveryReturnToCenter
         state.isMutating = true
         state.copyProgress = nil
         state.completedSteps = []
@@ -2744,12 +2917,17 @@ public final class TUIApp: @unchecked Sendable {
                 default: throw MacBayError.unsupportedOperation("No confirmed recovery plan")
                 }
                 message = OutputFormatter(useColor: false).formatRepairExecutionResult(result)
-            } catch { message = "Recovery failed: \(self.describe(error: error))\nRun diagnosis again before retrying." }
+            } catch {
+                let hint = returnToCenter
+                    ? "Refresh the Recovery Center before retrying."
+                    : "Run diagnosis again before retrying."
+                message = "Recovery failed: \(self.describe(error: error))\n\(hint)"
+            }
             self.lock.lock()
             self.state.isMutating = false
             self.state.currentStepLabel = nil
             self.state.currentScreen = .recovery(.result(message))
-            self.state.navigationStack = [.home, .doctorSummary]
+            self.state.navigationStack = returnToCenter ? [.home, .recoveryList] : [.home, .doctorSummary]
             self.state.detailScrollOffset = 0
             self.state.recoveryFocus = 0
             if self.state.quitDeferred { self.shouldExit = true }
@@ -2757,7 +2935,12 @@ public final class TUIApp: @unchecked Sendable {
             self.requestRedraw()
             self.loadStatus(force: true)
             self.loadScan(force: true)
-            self.loadDoctor(force: true)
+            if returnToCenter {
+                self.loadRecovery(force: true)
+            } else {
+                self.loadDoctor(force: true)
+            }
+            self.loadHistory(force: true)
         }
     }
 

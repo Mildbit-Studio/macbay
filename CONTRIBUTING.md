@@ -40,7 +40,7 @@ The optimized binaries will be available under `.build/release/`.
 
 ## Running Tests
 
-Run the hardware-free Swift suite and app packaging checks:
+Run the hardware-free Swift suite and release-tooling tests:
 
 ```sh
 bash scripts/test-safe.sh
@@ -48,8 +48,10 @@ python3 -m unittest discover -s Tests/PackagingTests -v
 ```
 
 The safe runner excludes legacy CLI fixtures that require a physical external
-drive. GUI tests use in-memory services or temporary filesystem fixtures.
-See [GUI setup](docs/gui-poc.md) for running and packaging the native app.
+drive. Do not run those fixtures against user storage. GUI tests use in-memory
+services or temporary filesystem fixtures. For a packaged app and local DMG,
+see [GUI setup](docs/gui-poc.md); for signed distribution, see
+[release setup](docs/releasing-1.10.md).
 
 ### Testing Guidelines & Safety Principles
 
@@ -189,14 +191,13 @@ MacBay strictly follows the [Conventional Commits 1.0.0](https://www.conventiona
    - The **PR Title** must follow the Conventional Commits format (e.g. `feat(cli): add quiet mode flag`). A GitHub Action validates the title format automatically.
    - Describe the motivation, changes made, and how to test them in the PR body.
 4. **CI Checks**:
-   - `Build and Test (macOS)`: Runs hardware-free Swift and packaging tests with Xcode 26.6 on macOS 26 and Xcode 16.4 on macOS 15, explicitly compiles the legacy appearance branch, and uploads a local verification DMG.
+   - `Build and Test (macOS)`: Builds and tests with Xcode 26.6 on macOS 26 and Xcode 16.4 on macOS 15. Runs hardware-free Swift and packaging tests, compiles the legacy appearance branch, and uploads a local verification DMG.
    - `Release Build (macOS)`: Builds the optimized binaries in parallel with the test job.
    - `Validate PR Title`: Verifies the PR title adheres to Conventional Commits.
-   - `Release`: Runs only on a `v*` tag. Builds the optimized binaries, verifies the tag matches the
-     reported version, and publishes the GitHub release.
+   - `Release`: Runs on a `v*` tag or a manual existing stable tag. Verifies the shared version and main-branch ancestry, tests, signs with Developer ID, notarizes the app and DMG, and publishes verified release assets. A second job validates the immutable source and opens or updates a Homebrew formula PR after audit, build, and tests.
    - `Build and Test` and `Release Build` run for pushes to `main` and for pull requests into `main` or `develop`.
      Direct pushes to `develop` skip them; start the `CI` workflow from the Actions tab when a change needs the
-     native and legacy toolchain checks before a release.
+     toolchain checks before a release.
    - CI is skipped while a pull request is a draft, and for changes that only touch Markdown or `docs/`.
      A new push to the same branch cancels the run it supersedes.
 5. **Merge Policy**:

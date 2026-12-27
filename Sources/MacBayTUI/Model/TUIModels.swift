@@ -170,6 +170,113 @@ public enum RecoveryView: Equatable {
     case result(String)
 }
 
+public enum RecoverySource: String, Equatable, Sendable {
+    case repair
+    case adopt
+    case move
+    case restore
+    case update
+    case unknown
+
+    public var label: String {
+        switch self {
+        case .repair: return "Repair"
+        case .adopt: return "Adopt"
+        case .move: return "Move"
+        case .restore: return "Restore"
+        case .update: return "Update"
+        case .unknown: return "Unverified"
+        }
+    }
+
+    var sortOrder: Int {
+        switch self {
+        case .repair: return 0
+        case .adopt: return 1
+        case .move: return 2
+        case .restore: return 3
+        case .update: return 4
+        case .unknown: return 5
+        }
+    }
+}
+
+public enum RecoveryCapability: Equatable, Sendable {
+    case rollback
+    case retryViaCLI(command: String)
+    case finishViaCLI(command: String)
+    case manual(command: String?)
+
+    public var label: String {
+        switch self {
+        case .rollback: return "Rollback in TUI"
+        case .retryViaCLI: return "Retry via CLI"
+        case .finishViaCLI: return "Finish via CLI"
+        case .manual: return "Manual guidance"
+        }
+    }
+
+    public var command: String? {
+        switch self {
+        case .rollback: return nil
+        case .retryViaCLI(let command), .finishViaCLI(let command): return command
+        case .manual(let command): return command
+        }
+    }
+
+    public var isTUIRollback: Bool {
+        if case .rollback = self { return true }
+        return false
+    }
+}
+
+public struct RecoveryItem: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let source: RecoverySource
+    public let name: String
+    public let phase: String?
+    public let detail: String
+    public let paths: [String]
+    public let volumePath: String?
+    public let capability: RecoveryCapability
+    public let guidance: String
+    public let doctorFinding: DoctorFinding?
+
+    public init(
+        id: String,
+        source: RecoverySource,
+        name: String,
+        phase: String?,
+        detail: String,
+        paths: [String],
+        volumePath: String?,
+        capability: RecoveryCapability,
+        guidance: String,
+        doctorFinding: DoctorFinding? = nil
+    ) {
+        self.id = id
+        self.source = source
+        self.name = name
+        self.phase = phase
+        self.detail = detail
+        self.paths = paths
+        self.volumePath = volumePath
+        self.capability = capability
+        self.guidance = guidance
+        self.doctorFinding = doctorFinding
+    }
+}
+
+public struct RecoverySnapshot: Equatable, Sendable {
+    public let doctor: DoctorReport
+    public let items: [RecoveryItem]
+
+    public init(doctor: DoctorReport, items: [RecoveryItem]) {
+        self.doctor = doctor
+        self.items = items
+    }
+}
+
 /// A move (dock) or restore (undock) applied to several applications chosen in one list.
 public enum BatchOperation: String, Equatable, Sendable {
     case dock

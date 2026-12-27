@@ -59,6 +59,7 @@ public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
     var onUndoExecution: (() -> Void)?
 
     public func history(limit: Int?) -> [HistoryEntry] {
+        historyCalls += 1
         simulateWorkload()
         return limit.map { Array(historyEntries.prefix($0)) } ?? historyEntries
     }
@@ -183,6 +184,13 @@ public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
     var repairError: Error?
     var repairExecutions: [(RepairPlan, Bool)] = []
     var rollbackExecutions = 0
+    var previewRollbackCalls = 0
+    var previewRollbackError: Error?
+    var rollbackExecutionError: Error?
+    var recoverySnapshotToReturn: RecoverySnapshot?
+    var recoverySnapshotCalls = 0
+    var shouldThrowRecoverySnapshot: Error?
+    var historyCalls = 0
 
     public func compareRepair(finding: DoctorFinding) throws -> RepairComparison {
         simulateWorkload()
@@ -199,12 +207,24 @@ public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
         return RepairExecutionResult(action: plan.action, appName: plan.appName, outcome: .completed, localPath: plan.localURL.path, externalPath: plan.externalURL.path)
     }
     public func previewRollback(finding: DoctorFinding) throws -> RepairJournalRecord {
+        previewRollbackCalls += 1
+        simulateWorkload()
+        if let previewRollbackError { throw previewRollbackError }
         guard let value = rollbackRecord else { throw MacBayError.unsupportedOperation("No repair journal") }
         return value
     }
     public func executeRollback(record: RepairJournalRecord) throws -> RepairExecutionResult {
         rollbackExecutions += 1
+        simulateWorkload()
+        if let rollbackExecutionError { throw rollbackExecutionError }
         return RepairExecutionResult(action: .redock, appName: record.appName, outcome: .completed, localPath: record.localPath, externalPath: record.externalPath)
+    }
+    public func loadRecoverySnapshot() throws -> RecoverySnapshot {
+        recoverySnapshotCalls += 1
+        simulateWorkload()
+        if let shouldThrowRecoverySnapshot { throw shouldThrowRecoverySnapshot }
+        if let recoverySnapshotToReturn { return recoverySnapshotToReturn }
+        return RecoverySnapshot(doctor: doctorToReturn, items: [])
     }
 
     private func simulateWorkload() {

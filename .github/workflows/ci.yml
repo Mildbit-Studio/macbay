@@ -44,7 +44,7 @@ jobs:
           xcrun --show-sdk-version
       - name: Hardware-free regression tests
         run: bash scripts/test-safe.sh
-      - name: App packaging tests
+      - name: Packaging and release preparation tests
         run: python3 -m unittest discover -s Tests/PackagingTests -v
       - name: Compile material fallback
         if: matrix.legacy

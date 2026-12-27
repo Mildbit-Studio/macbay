@@ -53,6 +53,8 @@ public struct TerminalRenderer {
             return max(1, contentHeight - 8)
         case .doctorSummary:
             return max(4, contentHeight - 10)
+        case .recoveryList:
+            return max(4, contentHeight - 10)
         default:
             return max(1, contentHeight)
         }
@@ -84,6 +86,9 @@ public struct TerminalRenderer {
             return (max(1, contentHeight - 2), recoveryBody(view, width: width).count)
         case .doctorFindingDetail(let finding):
             return (max(1, contentHeight - 1), wrapped(renderDoctorFindingDetail(finding: finding, width: width, height: contentHeight), width: width).count)
+        case .recoveryDetail(let item):
+            let body = wrapped(recoveryDetailBody(item: item, width: width), width: width)
+            return (max(1, contentHeight - 2), body.count)
         case .riskReview(let candidate):
             let body = riskReviewBody(candidate: candidate, width: width)
             return (max(1, contentHeight - Self.confirmFooterHeight), body.count)
@@ -217,6 +222,10 @@ public struct TerminalRenderer {
             breadcrumb = "\u{001B}[1;33mNotice: \(title)\u{001B}[0m"
         case .recovery:
             breadcrumb = "Home > Diagnosis > Recovery"
+        case .recoveryList:
+            breadcrumb = "\u{001B}[2mHome >\u{001B}[0m \u{001B}[1;35mRecovery Center\u{001B}[0m"
+        case .recoveryDetail(let item):
+            breadcrumb = "\u{001B}[2mHome > Recovery >\u{001B}[0m \u{001B}[1m\(item.name)\u{001B}[0m"
         case .doctorSummary:
             breadcrumb = "\u{001B}[2mHome >\u{001B}[0m \u{001B}[1;35mDoctor Diagnosis\u{001B}[0m"
         case .doctorFindingDetail(let finding):
@@ -293,11 +302,21 @@ public struct TerminalRenderer {
         case .adoptOutcome:
             text = "\u{001B}[1m[Enter / Esc]\u{001B}[0m Return to application list"
         case .doctorSummary:
-            text = "\u{001B}[1m[↑/↓/j/k]\u{001B}[0m Navigate  \u{001B}[1m[Enter]\u{001B}[0m View  \u{001B}[1m[r]\u{001B}[0m Re-run  \u{001B}[1m[Esc]\u{001B}[0m Back  \u{001B}[1m[q]\u{001B}[0m Quit"
-        case .recovery:
-            text = "[↑/↓] Scroll [←/→/Tab] Choose [Enter] Select [Esc] Cancel"
+            text = "\u{001B}[1m[↑/↓/j/k]\u{001B}[0m Navigate  \u{001B}[1m[Enter]\u{001B}[0m View  \u{001B}[1m[b]\u{001B}[0m Recovery  \u{001B}[1m[r]\u{001B}[0m Re-run  \u{001B}[1m[Esc]\u{001B}[0m Back  \u{001B}[1m[q]\u{001B}[0m Quit"
+        case .recovery(let view):
+            if case .result = view {
+                text = "[↑/↓] Scroll [←/→/Tab] Choose [Enter] Select [Esc] Back"
+            } else {
+                text = "[↑/↓] Scroll [←/→/Tab] Choose [Enter] Select [Esc] Cancel"
+            }
+        case .recoveryList:
+            text = "\u{001B}[1m[↑/↓/j/k]\u{001B}[0m Navigate  \u{001B}[1m[Enter]\u{001B}[0m View  \u{001B}[1m[r]\u{001B}[0m Refresh  \u{001B}[1m[Esc]\u{001B}[0m Back  \u{001B}[1m[q]\u{001B}[0m Quit"
+        case .recoveryDetail(let item):
+            text = item.capability.isTUIRollback
+                ? "\u{001B}[1m[Enter/b]\u{001B}[0m Review rollback  \u{001B}[1m[↑/↓]\u{001B}[0m Scroll  \u{001B}[1m[r]\u{001B}[0m Refresh  \u{001B}[1m[Esc]\u{001B}[0m Back"
+                : "\u{001B}[1m[↑/↓]\u{001B}[0m Scroll  \u{001B}[1m[r]\u{001B}[0m Refresh  \u{001B}[1m[Enter/Esc]\u{001B}[0m Back"
         case .doctorFindingDetail(let finding):
-            let action = finding.code == .localDataDetected ? "[p] Compare copies " : (finding.code == .incompleteOperation ? "[b] Review rollback " : "")
+            let action = finding.code == .localDataDetected ? "[p] Compare copies " : (finding.code == .incompleteOperation ? "[b] Recovery Center " : "")
             text = action + "[r] Recheck [↑/↓] Scroll [Esc] Back"
         }
         return text
@@ -409,6 +428,19 @@ public struct TerminalRenderer {
             return renderInfoModal(message: message, guidance: guidance, width: width, height: height)
         case .doctorSummary:
             return renderDoctorSummary(state: state, width: width, height: height)
+        case .recoveryList:
+            return renderRecoveryList(state: state, width: width, height: height)
+        case .recoveryDetail(let item):
+            let body = wrapped(recoveryDetailBody(item: item, width: width), width: width)
+            let hint = item.capability.isTUIRollback
+                ? "\u{001B}[1m[Enter/b]\u{001B}[0m Review rollback  \u{001B}[1m[↑/↓]\u{001B}[0m Scroll  \u{001B}[1m[r]\u{001B}[0m Refresh  \u{001B}[1m[Esc]\u{001B}[0m Back"
+                : "\u{001B}[1m[↑/↓]\u{001B}[0m Scroll  \u{001B}[1m[r]\u{001B}[0m Refresh  \u{001B}[1m[Enter/Esc]\u{001B}[0m Back"
+            return composeDetail(
+                body: body,
+                footer: [scrollIndicator(bodyCount: body.count, viewport: height - 2, scrollOffset: state.detailScrollOffset), hint],
+                height: height,
+                scrollOffset: state.detailScrollOffset
+            )
         case .doctorFindingDetail(let finding):
             let body = wrapped(renderDoctorFindingDetail(finding: finding, width: width, height: height), width: width)
             return composeDetail(body: body, footer: [scrollIndicator(bodyCount: body.count, viewport: height - 1, scrollOffset: state.detailScrollOffset)], height: height, scrollOffset: state.detailScrollOffset)
@@ -907,6 +939,7 @@ public struct TerminalRenderer {
             ("Cache Cleanup", "Select and purge disposable caches (purge)"),
             ("Xcode Storage", "Externalize Xcode data and select cleanup options"),
             ("History & Undo", "Review recent operations and undo the latest dock or move"),
+            ("Recovery Center", "Review interrupted repair, adopt, move, and update state"),
             ("Quit", "Exit MacBay TUI")
         ]
 
@@ -1768,6 +1801,117 @@ public struct TerminalRenderer {
 
     // MARK: - Doctor Views
 
+    private func renderRecoveryList(state: TUIState, width: Int, height: Int) -> [String] {
+        var lines: [String] = []
+
+        if state.recoveryLoading && !state.recoveryLoaded {
+            lines.append("  Collecting interrupted operations…")
+            return lines
+        }
+        guard state.recoveryLoaded else {
+            lines.append("  Recovery information is unavailable.")
+            lines.append("  Press [r] to retry or [Esc] to go back.")
+            return lines
+        }
+
+        let items = state.recoveryItems
+        let rollbackCount = items.filter { $0.capability.isTUIRollback }.count
+        let cliCount = items.count - rollbackCount
+        lines.append(
+            "  \u{001B}[1mInterrupted operations:\u{001B}[0m \(items.count)"
+                + "  |  \u{001B}[32mRollback in TUI: \(rollbackCount)\u{001B}[0m"
+                + "  |  \u{001B}[33mCLI guidance: \(cliCount)\u{001B}[0m"
+        )
+        lines.append("  " + String(repeating: "─", count: min(width - 4, 70)))
+
+        if items.isEmpty {
+            lines.append("")
+            lines.append(center("No interrupted operations found.", width: width))
+            lines.append("")
+            lines.append(center("Repair, adoption, move/restore, and update state appear here.", width: width))
+            return lines
+        }
+
+        let listHeight = max(4, height - 10)
+        let selectedIndex = min(max(0, state.recoveryListIndex), items.count - 1)
+        let startIndex = min(state.recoveryListScrollOffset, max(0, items.count - listHeight))
+        let endIndex = min(items.count, startIndex + listHeight)
+
+        for index in startIndex..<endIndex {
+            let item = items[index]
+            let isSelected = index == selectedIndex
+            let badge = recoveryBadge(item.source)
+            let name = padRight(item.name, width: 28)
+            let phase = padRight(item.phase ?? "—", width: 16)
+            let support = item.capability.label
+            if isSelected {
+                lines.append("\u{001B}[7m ➜ \(badge) \(name) \(phase) \(support) \u{001B}[0m")
+            } else {
+                lines.append("   \(badge) \(name) \(phase) \(support)")
+            }
+        }
+
+        lines.append("")
+        lines.append("  " + String(repeating: "─", count: min(width - 4, 70)))
+        let selected = items[selectedIndex]
+        lines.append("  \u{001B}[1mSelected:\u{001B}[0m \(selected.name) (\(selected.source.label))")
+        lines.append("  \u{001B}[1mState:\u{001B}[0m \(selected.phase ?? "unknown")  ·  \u{001B}[1mVolume:\u{001B}[0m \(selected.volumePath ?? "unavailable")")
+        lines.append("  \u{001B}[1;33mSupport:\u{001B}[0m \(selected.capability.label)")
+        if let command = selected.capability.command {
+            lines.append("  \u{001B}[2mNext: \(command)\u{001B}[0m")
+        } else {
+            lines.append("  \u{001B}[2m\(selected.detail)\u{001B}[0m")
+        }
+
+        return lines
+    }
+
+    private func recoveryDetailBody(item: RecoveryItem, width: Int) -> [String] {
+        var lines: [String] = []
+        lines.append("\u{001B}[1mRecovery · \(item.name)\u{001B}[0m")
+        lines.append("")
+        lines.append("  \u{001B}[1mType:\u{001B}[0m    \(item.source.label)")
+        lines.append("  \u{001B}[1mState:\u{001B}[0m   \(item.phase ?? "unknown")")
+        lines.append("  \u{001B}[1mVolume:\u{001B}[0m  \(item.volumePath ?? "unavailable")")
+        lines.append("  \u{001B}[1mSupport:\u{001B}[0m \(item.capability.label)")
+        if let command = item.capability.command {
+            lines.append("  \u{001B}[1mNext command:\u{001B}[0m \(command)")
+        }
+        lines.append("")
+        lines.append("  \u{001B}[1mWhat happened:\u{001B}[0m")
+        lines.append("  \(item.detail)")
+        lines.append("")
+        lines.append("  \u{001B}[1mGuidance:\u{001B}[0m")
+        lines.append("  \(item.guidance)")
+        if !item.paths.isEmpty {
+            lines.append("")
+            lines.append("  \u{001B}[1mPaths:\u{001B}[0m")
+            for path in item.paths {
+                lines.append("  • \(shortenPath(path, maxWidth: max(12, width - 4)))")
+            }
+        }
+        lines.append("")
+        if item.capability.isTUIRollback {
+            lines.append("  \u{001B}[1mThis screen is read-only.\u{001B}[0m Press [Enter] or [b] to review the rollback before confirming.")
+        } else {
+            lines.append("  \u{001B}[1mNo changes can be made from this screen.\u{001B}[0m Run the CLI command above after inspecting the paths.")
+        }
+        return lines
+    }
+
+    private func recoveryBadge(_ source: RecoverySource) -> String {
+        let color: String
+        switch source {
+        case .repair: color = "32"
+        case .adopt: color = "36"
+        case .move: color = "34"
+        case .restore: color = "35"
+        case .update: color = "33"
+        case .unknown: color = "31"
+        }
+        return "\u{001B}[\(color)m[\(source.label)]\u{001B}[0m"
+    }
+
     private func renderDoctorSummary(state: TUIState, width: Int, height: Int) -> [String] {
         var lines: [String] = []
 
@@ -1897,7 +2041,9 @@ public struct TerminalRenderer {
             case .ready: labels = ["Cancel", "Confirm repair"]
             }
         case .rollback: labels = ["Cancel", "Confirm rollback"]
-        case .result: labels = ["Back", "Recheck diagnosis"]
+        case .result: labels = state.recoveryReturnToCenter
+            ? ["Back to Recovery Center", "Refresh"]
+            : ["Back to Diagnosis", "Refresh"]
         }
         let buttons = labels.enumerated().map { index, label in
             index == state.recoveryFocus ? "\u{001B}[7m [ \(label) ] \u{001B}[0m" : " [ \(label) ] "

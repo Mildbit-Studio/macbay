@@ -33,6 +33,8 @@ public enum TUIScreen: Equatable {
     case adoptOutcome(AdoptOutcome)
     case infoModal(title: String, message: String, guidance: String?)
     case recovery(RecoveryView)
+    case recoveryList
+    case recoveryDetail(RecoveryItem)
     case doctorSummary
     case doctorFindingDetail(DoctorFinding)
 }
@@ -178,6 +180,14 @@ public struct TUIState: Equatable {
     public var statusLoaded = false
     public var scanLoaded = false
     public var doctorLoaded = false
+    public var recoveryItems: [RecoveryItem] = []
+    public var recoveryLoaded = false
+    public var recoveryLoading = false
+    public var recoveryListIndex = 0
+    public var recoveryListScrollOffset = 0
+    public var recoveryPendingFocusFinding: DoctorFinding?
+    /// True when a recovery preview/result was opened from the Recovery Center.
+    public var recoveryReturnToCenter = false
 
     public var isLoading = false
     public var loadingMessage: String?
@@ -376,6 +386,11 @@ public struct TUIState: Equatable {
 
     public var doctorFindings: [DoctorFinding] {
         cachedDoctor?.findings ?? []
+    }
+
+    public var selectedRecoveryItem: RecoveryItem? {
+        guard recoveryItems.indices.contains(recoveryListIndex) else { return nil }
+        return recoveryItems[recoveryListIndex]
     }
 
     public var explorerEntries: [ExplorerEntry] {

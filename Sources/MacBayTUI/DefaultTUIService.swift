@@ -141,6 +141,212 @@ public struct DefaultTUIService: @unchecked Sendable, TUIServiceProtocol {
         return try service.rollbackRepair(appName: record.appName, volumePath: record.volumePath)
     }
 
+    public func loadRecoverySnapshot() throws -> RecoverySnapshot {
+        let doctor = try service.doctor(volumePath: nil)
+        var items = doctor.findings
+            .filter { $0.code == .incompleteOperation }
+            .map(recoveryItem(for:))
+
+        do {
+            items.append(contentsOf: try service.updateStatus().map(updateRecoveryItem))
+        } catch {
+            items.append(RecoveryItem(
+                id: "update-state|unreadable",
+                source: .update,
+                name: "Update workflow state",
+                phase: nil,
+                detail: "Update workflow records could not be read: \(error.localizedDescription)",
+                paths: [],
+                volumePath: nil,
+                capability: .manual(command: "mb update status"),
+                guidance: "Run 'mb update status' to inspect the update workflow state. No changes are made from this screen."
+            ))
+        }
+
+        var seen = Set<String>()
+        let unique = items.filter { seen.insert($0.id).inserted }
+        return RecoverySnapshot(
+            doctor: doctor,
+            items: unique.sorted(by: Self.recoveryItemOrder)
+        )
+    }
+
+    private func recoveryItem(for finding: DoctorFinding) -> RecoveryItem {
+        let volumePath: String
+        do {
+            volumePath = try recoveryVolume(finding: finding)
+        } catch {
+            return RecoveryItem(
+                id: "manual|\(finding.code.rawValue)|\(finding.name)|\(finding.paths.joined(separator: "|"))",
+                source: .unknown,
+                name: finding.name,
+                phase: nil,
+                detail: finding.detail,
+                paths: finding.paths,
+                volumePath: nil,
+                capability: .manual(command: nil),
+                guidance: "Reconnect the volume used by this operation, then refresh the Recovery Center. \(finding.recommendation)",
+                doctorFinding: finding
+            )
+        }
+
+        let volumeURL = URL(fileURLWithPath: volumePath)
+
+        if let record = DarwinRepairJournal(fileManager: fileManager).load(appName: finding.name, on: volumeURL),
+           record.phase != .completed,
+           samePath(record.volumePath, volumePath),
+           finding.paths.count >= 2,
+           samePath(record.localPath, finding.paths[0]),
+           samePath(record.externalPath, finding.paths[1]) {
+            return RecoveryItem(
+                id: "repair|\(record.id)|\(volumePath)",
+                source: .repair,
+                name: finding.name,
+                phase: record.phase.rawValue,
+                detail: "Interrupted repair stopped at phase \(record.phase.rawValue). The local and external copies and the manifest may be in an intermediate state.",
+                paths: [record.localPath, record.externalPath, record.backupPath, record.stagingPath, record.localBackupPath]
+                    .filter { !$0.isEmpty },
+                volumePath: volumePath,
+                capability: .rollback,
+                guidance: "MacBay can roll back this repair from its recorded journal. Review the rollback preview; cancelling makes no changes.",
+                doctorFinding: finding
+            )
+        }
+
+        if let record = OperationJournal(fileManager: fileManager).load(for: finding.name, on: volumeURL),
+           record.phase != .completed,
+           samePath(record.volumePath, volumePath),
+           finding.paths.count >= 2,
+           samePath(record.sourcePath, finding.paths[0]),
+           samePath(record.targetExternalPath, finding.paths[1]) {
+            let command = "mb adopt \"\(finding.name)\" --volume \"\(volumePath)\" --dry-run"
+            return RecoveryItem(
+                id: "adopt|\(record.id)|\(volumePath)",
+                source: .adopt,
+                name: finding.name,
+                phase: record.phase.rawValue,
+                detail: "Interrupted adoption stopped at phase \(record.phase.rawValue). The external copy, link, or manifest record may be incomplete.",
+                paths: [record.sourcePath, record.originalExternalPath, record.targetExternalPath],
+                volumePath: volumePath,
+                capability: .retryViaCLI(command: command),
+                guidance: "The TUI does not resume adoption in this version. Inspect the paths, run the dry-run command below, then rerun without --dry-run. 'mb adopt' reuses the recorded journal.",
+                doctorFinding: finding
+            )
+        }
+
+        if let record = OperationJournal(fileManager: fileManager).listIncompleteMoves(on: volumeURL).first(where: {
+            samePath($0.volumePath, volumePath)
+                && finding.paths.count >= 2
+                && samePath($0.sourcePath, finding.paths[0])
+                && samePath($0.destinationPath, finding.paths[1])
+        }) {
+            switch record.kind {
+            case .move:
+                if record.phase == .linkSwapped || record.phase == .manifestSaved {
+                    return RecoveryItem(
+                        id: "move|\(record.id)|\(volumePath)",
+                        source: .move,
+                        name: record.name,
+                        phase: record.phase.rawValue,
+                        detail: "Interrupted move reached phase \(record.phase.rawValue). The source link was replaced, but the manifest may not be saved.",
+                        paths: [record.sourcePath, record.destinationPath],
+                        volumePath: volumePath,
+                        capability: .manual(command: "mb doctor --fix --dry-run"),
+                        guidance: "Run 'mb doctor --fix --dry-run', review the planned link and record repairs, then run 'mb doctor --fix'. Inspect both paths if the dry run does not cover the finding.",
+                        doctorFinding: finding
+                    )
+                }
+                let command = "mb move \"\(record.sourcePath)\" --volume \"\(volumePath)\" --dry-run"
+                return RecoveryItem(
+                    id: "move|\(record.id)|\(volumePath)",
+                    source: .move,
+                    name: record.name,
+                    phase: record.phase.rawValue,
+                    detail: "Interrupted move stopped at phase \(record.phase.rawValue). The external copy may be partial or orphaned.",
+                    paths: [record.sourcePath, record.destinationPath],
+                    volumePath: volumePath,
+                    capability: .retryViaCLI(command: command),
+                    guidance: "Reconnect the volume, inspect any partial copy at the destination, then run the dry-run command below before retrying the move.",
+                    doctorFinding: finding
+                )
+            case .restore:
+                let command = "mb unmove \"\(record.sourcePath)\" --dry-run"
+                return RecoveryItem(
+                    id: "restore|\(record.id)|\(volumePath)",
+                    source: .restore,
+                    name: record.name,
+                    phase: record.phase.rawValue,
+                    detail: "Interrupted restore stopped at phase \(record.phase.rawValue). The internal and external copies may both contain staged data.",
+                    paths: [record.sourcePath, record.destinationPath],
+                    volumePath: volumePath,
+                    capability: .retryViaCLI(command: command),
+                    guidance: "Inspect both paths before retrying. Run the dry-run command below, then rerun without --dry-run after reviewing the output.",
+                    doctorFinding: finding
+                )
+            }
+        }
+
+        return RecoveryItem(
+            id: "manual|\(finding.code.rawValue)|\(finding.name)|\(finding.paths.joined(separator: "|"))",
+            source: .unknown,
+            name: finding.name,
+            phase: nil,
+            detail: finding.detail,
+            paths: finding.paths,
+            volumePath: volumePath,
+            capability: .manual(command: nil),
+            guidance: "No matching journal could be validated for this finding. \(finding.recommendation) Refresh diagnosis before retrying."
+        )
+    }
+
+    private func updateRecoveryItem(_ record: UpdateWorkflowRecord) -> RecoveryItem {
+        let phaseText: String
+        switch record.phase {
+        case .preparing:
+            phaseText = "preparing"
+        case .awaitingUpdate:
+            phaseText = "awaiting the vendor update"
+        }
+
+        let volumeAvailable = (try? eligibleVolumes().contains { samePath($0.path, record.volumePath) }) ?? false
+        let finishCommand = "mb update finish \"\(record.appName)\" --dry-run"
+        let capability: RecoveryCapability = volumeAvailable
+            ? .finishViaCLI(command: finishCommand)
+            : .manual(command: "mb update status")
+        let guidance = volumeAvailable
+            ? "The update workflow is \(phaseText). Run 'mb update status' to confirm the recorded state, then preview 'mb update finish'. The TUI does not run vendor updaters in this version."
+            : "Reconnect \(record.volumeName) (\(record.volumePath)) before finishing the update. Run 'mb update status' to inspect the record."
+
+        return RecoveryItem(
+            id: "update|\(record.appName.lowercased())",
+            source: .update,
+            name: record.appName,
+            phase: record.phase.rawValue,
+            detail: "Update workflow started \(record.startedAt) and is \(phaseText). The app is kept in /Applications with its workflow record until the update is finished.",
+            paths: [record.sourcePath, record.externalPath],
+            volumePath: record.volumePath,
+            capability: capability,
+            guidance: guidance
+        )
+    }
+
+    private func samePath(_ lhs: String, _ rhs: String) -> Bool {
+        let left = URL(fileURLWithPath: lhs).standardizedFileURL.path
+        let right = URL(fileURLWithPath: rhs).standardizedFileURL.path
+        return left.caseInsensitiveCompare(right) == .orderedSame
+    }
+
+    private static func recoveryItemOrder(_ lhs: RecoveryItem, _ rhs: RecoveryItem) -> Bool {
+        if lhs.source.sortOrder != rhs.source.sortOrder {
+            return lhs.source.sortOrder < rhs.source.sortOrder
+        }
+        let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+        if order != .orderedSame {
+            return order == .orderedAscending
+        }
+        return lhs.id < rhs.id
+    }
+
     public func loadStatus() throws -> StatusReport {
         try service.status()
     }
