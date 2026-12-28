@@ -143,21 +143,17 @@ public actor DemoGUIService: GUIServiceProtocol {
         guard !items.isEmpty, !items.contains(where: \.isRunning) else {
             throw GUIError.unavailable("Select caches from apps that are not running.")
         }
-        let preview = GUIActionPreview(kind: .cleanup,
-            detail: GUIPreview(title: "Cleanup Preview", subtitle: "Sample data. No caches will be deleted.",
-                rows: items.map { GUIInfoRow($0.appName, $0.path + " · " + GUIFormat.bytes($0.sizeBytes)) },
-                messages: ["Accounts, sessions, preferences, and databases are excluded."]),
-            confirmTitle: "Simulate Cleanup")
+        let preview = GUICleanupWorkflow.preview(items)
         pendingAction = (preview, .cleanup(items.map(\.id)))
         return preview
     }
     public func previewXcode(volumePath: String, options: XcodeDoctorOptions) throws -> GUIActionPreview {
         pendingAction = nil
         guard !options.force, !options.actionDescriptions.isEmpty else {
-            throw GUIError.unavailable("Select at least one Xcode storage action.")
+            throw GUIError.unavailable("Choose something to move or delete first.")
         }
         let plan = GUIExamples.xcodePlan(volumePath: volumePath, options: options)
-        let preview = GUIXcodeWorkflow.preview(plan, demo: true)
+        let preview = GUIXcodeWorkflow.preview(plan, driveName: "KLEVV SSD")
         pendingAction = (preview, .xcode(plan))
         return preview
     }

@@ -76,10 +76,10 @@ struct GUIWorkflowSheet: View {
                         Toggle("I read the warnings and want to continue anyway.", isOn: $acknowledgesRisks)
                     }
                     if preview.requiresCacheRemovalConfirmation {
-                        Toggle("Remove these selected caches permanently. Apps can recreate them.", isOn: $confirmsCacheRemoval)
+                        Toggle("Delete these caches permanently.", isOn: $confirmsCacheRemoval)
                     }
                     if preview.requiresXcodeRemovalConfirmation {
-                        Toggle("Permanently remove the selected build data, caches, or unavailable simulators.", isOn: $confirmsXcodeRemoval)
+                        Toggle("Permanently delete everything marked Delete above.", isOn: $confirmsXcodeRemoval)
                     }
                     HStack {
                         Button("Cancel") { store.dismissAction() }.guiButton().keyboardShortcut(.cancelAction)

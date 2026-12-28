@@ -223,7 +223,7 @@ public actor LiveGUIService: GUIServiceProtocol {
             let report = try service.executeXcode(plan: plan, progress: { event in
                 switch event {
                 case .copying: progress(GUIActionProgress("Copying Xcode data…"))
-                case .updatingLink: progress(GUIActionProgress("Updating the original Xcode path…"))
+                case .updatingLink: progress(GUIActionProgress("Linking the moved data…"))
                 default: progress(GUIActionProgress(event))
                 }
             })
@@ -232,15 +232,9 @@ public actor LiveGUIService: GUIServiceProtocol {
                 .filter { sources.contains($0.sourcePath) }
             return GUIXcodeWorkflow.result(report, recoveryRecords: records)
         case .cleanup(let plan):
-            progress(GUIActionProgress("Removing the selected disposable caches…"))
+            progress(GUIActionProgress("Clearing the selected caches…"))
             let result = try service.executeCachePurge(plan: plan)
-            let complete = result.failedItems.isEmpty && result.skippedItems.isEmpty
-            return GUIActionResult(succeeded: complete,
-                title: complete ? "Cleanup completed" : "Cleanup partially completed",
-                messages: ["Removed " + GUIFormat.bytes(result.totalReclaimedBytes) + " of logical cache data. APFS free-space changes can differ."]
-                    + result.messages.filter { !$0.contains("successfully") }
-                    + result.skippedItems.map { "Skipped: " + $0.path + ($0.isRunning ? " · App is running." : " · Rescan and review this cache before retrying.") }
-                    + result.failedItems.map { $0.path + ": " + $0.reason })
+            return GUICleanupWorkflow.result(result)
         }
     }
 
@@ -277,13 +271,7 @@ public actor LiveGUIService: GUIServiceProtocol {
     public func previewCaches(_ items: [PurgeItem]) throws -> GUIActionPreview {
         pending = nil
         let plan = try service.planCachePurge(items: items)
-        let preview = GUIActionPreview(kind: .cleanup,
-            detail: GUIPreview(title: "Clean Selected Caches", subtitle: "Only these selected disposable caches will be removed.",
-                rows: plan.items.map { GUIInfoRow($0.appName, $0.path + " · " + GUIFormat.bytes($0.sizeBytes)) }
-                    + [GUIInfoRow("Logical cache size", GUIFormat.bytes(plan.items.reduce(0) { $0 + $1.sizeBytes }))],
-                messages: ["Cache removal cannot be undone. Apps can recreate these caches.",
-                           "Accounts, sessions, preferences, and databases are excluded. Running apps are checked again."]),
-            confirmTitle: "Remove Selected Caches")
+        let preview = GUICleanupWorkflow.preview(plan.items)
         pending = (preview, .cleanup(plan))
         return preview
     }
@@ -291,20 +279,20 @@ public actor LiveGUIService: GUIServiceProtocol {
     public func previewXcode(volumePath: String, options: XcodeDoctorOptions) throws -> GUIActionPreview {
         pending = nil
         guard !options.force, !options.actionDescriptions.isEmpty else {
-            throw GUIError.unavailable("Select at least one Xcode storage action. Quit Xcode before reviewing changes.")
+            throw GUIError.unavailable("Choose something to move or delete first.")
         }
         let plan: XcodeStoragePlan
         do { plan = try service.planXcode(volumePath: volumePath, options: options) }
         catch {
             if error.localizedDescription.contains(XcodeDoctor.xcodeRunningMessage) {
-                throw GUIError.unavailable("Xcode is running. Quit Xcode and review a new preview before changing its storage.")
+                throw GUIError.unavailable("Xcode is open. Quit it, then try again.")
             }
             throw error
         }
         guard plan.volumeUUID?.isEmpty == false else {
             throw GUIError.unavailable("The destination drive identity could not be verified. Reconnect the external APFS drive and try again.")
         }
-        let preview = GUIXcodeWorkflow.preview(plan)
+        let preview = GUIXcodeWorkflow.preview(plan, driveName: Self.driveName(plan.volumePath))
         pending = (preview, .xcode(plan))
         return preview
     }
