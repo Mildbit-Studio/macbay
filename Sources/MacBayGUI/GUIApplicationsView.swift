@@ -118,8 +118,16 @@ struct GUIApplicationsView: View {
                 Text(app.displayName).font(.headline)
                 Text(app.explanation(volumeName: store.volumeName(for: app))).foregroundStyle(.secondary)
             }
-            ForEach(app.reasons, id: \.self) { reason in
+            let explanations = GUICompatibilityText.explain(app.reasons)
+            ForEach(explanations, id: \.self) { reason in
                 Text(reason).fixedSize(horizontal: false, vertical: true)
+            }
+            if !app.reasons.isEmpty, explanations != app.reasons {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Technical reason").font(.caption).foregroundStyle(.secondary)
+                    Text(app.reasons.joined(separator: "\n")).font(.caption).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text("App location").font(.caption).foregroundStyle(.secondary)

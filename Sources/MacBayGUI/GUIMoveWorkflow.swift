@@ -47,7 +47,7 @@ enum GUIMoveWorkflow {
     /// The person must accept these, so there is always something to read.
     static func warnings(requiresRisk: Bool, reasons: [String]) -> [String] {
         guard requiresRisk else { return [] }
-        return reasons.isEmpty ? ["This app may show prompts or need extra steps after it moves."] : reasons
+        return reasons.isEmpty ? ["This app may show prompts or need extra steps after it moves."] : GUICompatibilityText.explain(reasons)
     }
 
     /// Keeps anything unexpected in view and folds away only the messages the confirmation already covered.

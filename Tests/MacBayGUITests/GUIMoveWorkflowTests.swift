@@ -62,7 +62,7 @@ final class GUIMoveWorkflowTests: XCTestCase {
             window.contentView = host
             for _ in 0..<10 { host.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 20_000_000) }
             XCTAssertGreaterThan(host.fittingSize.height, 200, name)
-            XCTAssertLessThan(host.fittingSize.height, 520, name)
+            XCTAssertLessThan(host.fittingSize.height, 560, name)
             store.dismissAction()
         }
     }

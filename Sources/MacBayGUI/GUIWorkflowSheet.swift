@@ -41,7 +41,7 @@ struct GUIWorkflowSheet: View {
                     GUIPageHeading(title: preview.detail.title, subtitle: preview.detail.subtitle)
                     GUIBadge(title: store.isDemo ? "Demo" : store.isExecutingAction ? "In Progress" : "Nothing changed yet", color: .blue)
                 }
-                GUIFittingScrollView(maxHeight: 280) {
+                GUIFittingScrollView(maxHeight: 320) {
                     VStack(alignment: .leading, spacing: 14) {
                         GUIPanel { rows(preview.detail.rows) }
                         ForEach(preview.detail.warnings, id: \.self) { warning in
