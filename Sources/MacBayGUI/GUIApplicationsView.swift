@@ -5,132 +5,144 @@ import SwiftUI
 struct GUIApplicationsView: View {
     @ObservedObject var store: GUIStore
     @AppStorage("macbay.gui.compactRows") private var compactRows = false
-    @AppStorage("macbay.gui.showInspector") private var showInspector = true
-    @State private var showsCompactInspector = false
+    @State private var detailID: String?
+
     var body: some View {
-        GeometryReader { geometry in
-            content(inlineInspector: geometry.size.width >= 640)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                GUIVolumePicker(store: store, title: "Move to")
+                Spacer(minLength: 8)
+                GUISearchField(text: $store.search, focusRequest: store.searchFocusRequest).frame(width: 180)
+            }.padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 4)
+            if !store.hasScanned {
+                GUIEmptyView(symbol: "magnifyingglass", title: "Checking your apps…",
+                             message: "The first check reads app sizes and what can be moved.")
+            } else if store.visibleApplications.isEmpty {
+                GUIEmptyView(symbol: "app.dashed", title: store.search.isEmpty ? "No large apps found" : "No matching apps",
+                             message: store.search.isEmpty ? store.scanReport?.warnings.first ?? sizeNote : "Try another name.")
+            } else {
+                list
+            }
         }
     }
 
-    private func content(inlineInspector: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Store large apps externally. Launch them as usual.").font(.callout).foregroundStyle(.secondary)
-            HStack {
-                Picker("Location", selection: $store.appLocation) {
-                    ForEach(GUIAppLocation.allCases) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(width: 245)
-                Spacer()
-                GUISearchField(text: $store.search, focusRequest: store.searchFocusRequest).frame(width: 200)
-            }
-            HSplitView {
-                if !store.hasScanned {
-                    GUIEmptyView(symbol: "magnifyingglass", title: "Scanning applications…",
-                                 message: "The first scan checks app sizes and relocation compatibility.")
-                } else if store.visibleApplications.isEmpty {
-                    GUIEmptyView(symbol: "app.dashed", title: "No matching applications",
-                                 message: store.scanReport?.warnings.first ?? "Try another location or search.")
-                } else {
-                    Table(store.visibleApplications, selection: $store.selectedApplicationID) {
-                        TableColumn("Application") { app in
-                            HStack(spacing: 9) {
-                                GUIAppIcon(app: app, demo: store.isDemo).frame(width: compactRows ? 20 : 24, height: compactRows ? 20 : 24)
-                                Text(app.displayName).font(.callout).lineLimit(1)
-                            }.padding(.vertical, compactRows ? 1 : 3)
-                                .contextMenu {
-                                    Button("Show in Finder") { GUIFileActions.reveal(app.path) }.disabled(store.isDemo)
-                                    Button("Copy App Path") { GUIFileActions.copyPath(app.path) }
-                                    if let external = app.externalPath {
-                                        Button("Copy External Path") { GUIFileActions.copyPath(external) }
-                                    }
-                                }
-                        }.width(min: 140, ideal: 180)
-                        TableColumn("Status") { app in GUIBadge(title: app.state.rawValue, color: app.state.color) }
-                            .width(90)
-                        TableColumn("Size") { app in
-                            Text(GUIFormat.bytes(app.sizeBytes)).font(.caption).monospacedDigit()
-                        }.width(75)
-                    }.tableStyle(.inset(alternatesRowBackgrounds: true))
-                }
-                if showInspector, inlineInspector, let app = store.selectedApplication {
-                    inspector(app).frame(minWidth: 190, idealWidth: 210, maxWidth: 240, alignment: .topLeading)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .background(Color(nsColor: .controlBackgroundColor))
+    private var list: some View {
+        let local = store.visibleApplications.filter { !$0.isExternal }
+        let external = store.visibleApplications.filter(\.isExternal)
+        return Form {
+            if !local.isEmpty {
+                Section {
+                    ForEach(local) { row($0) }
+                } header: {
+                    Text("On This Mac")
+                } footer: {
+                    Text((store.selectedVolume == nil ? "Choose an external drive above to move apps. " : "Moved apps open the same way as before. ") + sizeNote)
                 }
             }
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(store.selectedApplication.map { $0.displayName + " · " + GUIFormat.bytes($0.sizeBytes) } ?? "Select an application")
-                            .font(.callout.weight(.medium))
-                        if showInspector, !inlineInspector, let app = store.selectedApplication {
-                            Button { showsCompactInspector.toggle() } label: {
-                                Image(systemName: "info.circle")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Show application details")
-                            .accessibilityLabel("Show " + app.displayName + " details")
-                            .popover(isPresented: $showsCompactInspector) {
-                                inspector(app).frame(width: 280, height: 380)
-                            }
-                        }
-                    }
-                    if store.selectedApplication?.isRestore == true {
-                        Text("Restore to the original application location").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        GUIVolumePicker(store: store)
-                    }
+            if !external.isEmpty {
+                Section {
+                    ForEach(external) { row($0) }
+                } header: {
+                    Text("On External Drives")
+                } footer: {
+                    Text("Update… brings an app back to this Mac so its own updater can run.")
                 }
-                Spacer()
-                Button {
-                    Task { await store.previewApplication() }
-                } label: {
-                    HStack(spacing: 7) {
-                        if store.isPreparingPreview { ProgressView().controlSize(.mini) }
-                        Text(store.selectedApplication?.isRestore == true ? "Preview Restore" : "Preview Move")
-                        Image(systemName: "arrow.right")
-                    }
+            }
+        }.formStyle(.grouped)
+    }
+
+    private var sizeNote: String {
+        "Apps smaller than \(GUIFormat.bytes(store.scanReport?.minimumApplicationSizeBytes ?? AppScanner.defaultMinimumApplicationSizeBytes)) aren't listed."
+    }
+
+    private func row(_ app: GUIApplication) -> some View {
+        let record = store.updateRecord(for: app)
+        return HStack(spacing: 10) {
+            GUIAppIcon(app: app, demo: store.isDemo).frame(width: compactRows ? 22 : 30, height: compactRows ? 22 : 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.displayName).fontWeight(.medium).lineLimit(1)
+                Text(record == nil ? app.explanation(volumeName: store.volumeName(for: app)) : "On this Mac for its update")
+                    .font(.caption).foregroundStyle(app.state == .review && record == nil ? .orange : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Text(GUIFormat.bytes(app.sizeBytes)).foregroundStyle(.secondary).monospacedDigit()
+            HStack(spacing: 8) { actions(app, record: record) }.frame(minWidth: 128, alignment: .trailing).fixedSize()
+            Button { detailID = app.id } label: { Image(systemName: "info.circle") }
+                .buttonStyle(.borderless).help("Show details")
+                .accessibilityLabel("Show \(app.displayName) details")
+                .popover(isPresented: Binding(get: { detailID == app.id }, set: { if !$0, detailID == app.id { detailID = nil } })) {
+                    details(app).frame(width: 300)
                 }
-                .guiButton(prominent: true).controlSize(.regular).disabled(!store.canPreviewApplication)
+        }
+        .padding(.vertical, compactRows ? 0 : 3)
+        .contextMenu {
+            Button("Show in Finder") { GUIFileActions.reveal(app.path) }.disabled(store.isDemo)
+            Button("Copy App Path") { GUIFileActions.copyPath(app.path) }
+            if let external = app.externalPath {
+                Button("Copy External Path") { GUIFileActions.copyPath(external) }
+            }
+        }
+    }
+
+    @ViewBuilder private func actions(_ app: GUIApplication, record: UpdateWorkflowRecord?) -> some View {
+        if let record {
+            let ready = record.phase == .awaitingUpdate
+            Button(ready ? "Return to Drive…" : "Continue…") {
+                update(GUIUpdateRequest(action: ready ? .finish : .begin, appPath: app.path, expectedRecord: record))
+            }
+            .accessibilityLabel(ready ? "Return \(app.displayName) to its drive" : "Continue preparing " + app.displayName)
+            .disabled(!store.canPrepareWorkflow)
+        } else if app.isRestore {
+            Button("Update…") { update(GUIUpdateRequest(action: .begin, appPath: app.path)) }
+                .accessibilityLabel("Update " + app.displayName).disabled(!store.canPrepareWorkflow)
+            Button("Move to Mac…") { Task { await store.previewApplication(app) } }
+                .accessibilityLabel("Move \(app.displayName) back to this Mac").disabled(!store.canPreview(app))
+        } else if app.canPreview {
+            Button(app.state == .review ? "Review…" : "Move…") { Task { await store.previewApplication(app) } }
+                .accessibilityLabel((app.state == .review ? "Review moving " : "Move ") + app.displayName)
                 .accessibilityIdentifier("preview-application")
-            }
-            Text("Ready reflects relocation checks. App update compatibility needs separate verification. Apps smaller than \(GUIFormat.bytes(store.scanReport?.minimumApplicationSizeBytes ?? AppScanner.defaultMinimumApplicationSizeBytes)) are omitted.")
-                .font(.caption).foregroundStyle(.secondary)
-        }.padding(20)
+                .disabled(!store.canPreview(app))
+        } else {
+            Button("Why?") { detailID = app.id }
+                .accessibilityLabel("Why \(app.displayName) can't be moved")
+        }
     }
 
-    private func inspector(_ app: GUIApplication) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
-                GUIAppIcon(app: app, demo: store.isDemo).frame(width: 48, height: 48)
-                Text(app.displayName).font(.system(size: 15, weight: .semibold))
-                GUIBadge(title: app.state.rawValue, color: app.state.color)
-                Divider()
-                detail("App size", GUIFormat.bytes(app.sizeBytes))
+    private func update(_ request: GUIUpdateRequest) { Task { await store.previewUpdate(request) } }
+
+    private func details(_ app: GUIApplication) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.displayName).font(.headline)
+                Text(app.explanation(volumeName: store.volumeName(for: app))).foregroundStyle(.secondary)
+            }
+            let explanations = GUICompatibilityText.explain(app.reasons)
+            ForEach(explanations, id: \.self) { reason in
+                Text(reason).fixedSize(horizontal: false, vertical: true)
+            }
+            if !app.reasons.isEmpty, explanations != app.reasons {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Original path").font(.caption).foregroundStyle(.secondary)
-                    GUIPathActions(path: app.path, demo: store.isDemo)
+                    Text("Technical reason").font(.caption).foregroundStyle(.secondary)
+                    Text(app.reasons.joined(separator: "\n")).font(.caption).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                if let target = app.externalPath { detail("External location", target) }
-                if !app.reasons.isEmpty {
-                    Divider()
-                    ForEach(app.reasons, id: \.self) { reason in
-                        Text(reason).font(.caption).foregroundStyle(.secondary)
-                    }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("App location").font(.caption).foregroundStyle(.secondary)
+                GUIPathActions(path: app.path, demo: store.isDemo)
+            }
+            if let target = app.externalPath {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Stored at").font(.caption).foregroundStyle(.secondary)
+                    Text(target).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
-                if !app.canPreview {
-                    Text("Review Diagnostics or use the operation-specific CLI workflow.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Button("Open Diagnostics") { store.section = .diagnostics }.guiButton().controlSize(.small)
-                }
-            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-    private func detail(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }
+            }
+            if [.unmanaged, .unverified, .unavailable].contains(app.state) {
+                Button("Open Diagnostics") { detailID = nil; store.section = .diagnostics }.controlSize(.small)
+            }
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -144,18 +156,6 @@ struct GUIAppIcon: View {
                 .background(.blue.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
         } else {
             Image(nsImage: NSWorkspace.shared.icon(forFile: app.path)).resizable().scaledToFit()
-        }
-    }
-}
-
-extension GUIApplication.State {
-    var color: Color {
-        switch self {
-        case .ready: return .green
-        case .review: return .orange
-        case .blocked, .unavailable: return .red
-        case .external: return .blue
-        case .unmanaged, .unverified: return .secondary
         }
     }
 }

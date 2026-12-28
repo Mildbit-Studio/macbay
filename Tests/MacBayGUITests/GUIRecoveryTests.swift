@@ -66,17 +66,38 @@ final class GUIRecoveryTests: XCTestCase {
         XCTAssertTrue(adoptCommand?.hasPrefix("mb adopt '") == true)
         XCTAssertTrue(adoptCommand?.hasSuffix("--dry-run") == true)
         journal.remove(for: "Example.app", on: volume)
+        let folder = root.appendingPathComponent("home/Games").path
+        let folderCopy = MacBayPaths.dataRoot(on: volume).appendingPathComponent("Games").path
         for kind in [MoveOperationRecord.Kind.move, .restore] {
-            let move = MoveOperationRecord(id: kind.rawValue, kind: kind, name: "Example.app",
-                sourcePath: source, destinationPath: external, volumePath: volume.path, phase: .copied, timestamp: "")
+            let move = MoveOperationRecord(id: kind.rawValue, kind: kind, name: "Games",
+                sourcePath: folder, destinationPath: folderCopy, volumePath: volume.path, phase: .copied, timestamp: "")
             try journal.saveMove(move, on: volume)
-            let item = try XCTUnwrap(reader.items(doctor: doctor([source, external]), status: status).first)
+            let item = try XCTUnwrap(reader.items(doctor: doctor([folder, folderCopy], name: "Games"), status: status).first)
             XCTAssertEqual(item.source, kind == .move ? .move : .restore)
             XCTAssertNil(item.capability.actionTitle)
             guard case .manual(let command) = item.capability else { return XCTFail("Expected specific CLI guidance") }
             XCTAssertTrue(command?.hasPrefix(kind == .move ? "mb move " : "mb unmove ") == true)
             journal.removeMove(id: move.id, on: volume)
         }
+    }
+    func testInterruptedAppMoveShowsWhereTheOriginalIsAndOffersOnlyAPreview() throws {
+        let source = root.appendingPathComponent("Applications/Example.app").path
+        let hidden = root.appendingPathComponent("Applications/.Example.app.macbay-fixture").path
+        let external = MacBayPaths.applicationsRoot(on: volume).appendingPathComponent("Example.app").path
+        for path in [hidden, external] {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        }
+        try OperationJournal().saveMove(MoveOperationRecord(id: "app", kind: .move, name: "Example.app", sourcePath: source,
+            destinationPath: external, backupPath: hidden, volumePath: volume.path, phase: .copied, timestamp: ""), on: volume)
+        let report = doctor([source, external, hidden])
+        let item = try XCTUnwrap(reader.items(doctor: report, status: status).first)
+        XCTAssertEqual(item.source, .move)
+        XCTAssertTrue(item.paths.contains(hidden))
+        XCTAssertNil(item.capability.actionTitle)
+        XCTAssertEqual(item.capability, .manual(command: "mb doctor --volume '" + volume.path + "' --fix --dry-run"))
+        // Once the link exists, only a person can decide about the older copy.
+        try FileManager.default.createSymbolicLink(atPath: source, withDestinationPath: external)
+        XCTAssertEqual(reader.items(doctor: report, status: status).first?.capability, .manual(command: nil))
     }
     func testInterruptedXcodeMoveExposesBackupAndDoctorGuidance() throws {
         let source = root.appendingPathComponent("home/Library/Developer/Xcode/Archives").path
@@ -149,9 +170,11 @@ final class GUIRecoveryTests: XCTestCase {
         let service = DemoGUIService()
         let store = GUIStore(service: service, isDemo: true, monitorVolumes: false)
         await store.refresh()
-        let item = try XCTUnwrap(store.recoverySnapshot?.items.first { $0.source == .adopt })
-        await store.previewRecovery(item)
-        XCTAssertNil(store.actionPreview)
-        XCTAssertNil(store.actionResult)
+        for source in [GUIRecoverySource.adopt, .move, .restore] {
+            let item = try XCTUnwrap(store.recoverySnapshot?.items.first { $0.source == source })
+            await store.previewRecovery(item)
+            XCTAssertNil(store.actionPreview)
+            XCTAssertNil(store.actionResult)
+        }
     }
 }

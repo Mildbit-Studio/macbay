@@ -16,6 +16,7 @@ public struct DoctorChecker {
     private let operationJournal: OperationJournal
     private let moveJournal: OperationJournal
     private let operationLock: any VolumeOperationLocking
+    private let commandRunner: any CommandRunner
 
     public init(
         fileManager: FileManager = .default,
@@ -37,6 +38,7 @@ public struct DoctorChecker {
         self.operationJournal = OperationJournal(fileManager: fileManager)
         self.moveJournal = OperationJournal(fileManager: fileManager)
         self.operationLock = operationLock
+        self.commandRunner = commandRunner
         self.repairJournal = DarwinRepairJournal(fileManager: fileManager)
     }
 
@@ -293,8 +295,21 @@ public struct DoctorChecker {
 
             let incompleteMoves = moveJournal.listIncompleteMoves(on: volumeURL)
             for record in incompleteMoves {
+                if record.isApplicationMove {
+                    let plan = AppMoveRecovery(fileManager: fileManager).plan(record, on: volumeURL)
+                    findings.append(DoctorFinding(
+                        code: .incompleteOperation,
+                        status: .needsAttention,
+                        category: .applicationLink,
+                        name: record.name,
+                        paths: record.recordedPaths,
+                        detail: "Interrupted \(record.kind.rawValue) of \(record.name) (phase: \(record.phase.rawValue)). \(plan.state)",
+                        recommendation: plan.nextStep
+                    ))
+                    continue
+                }
                 let category: DoctorCategory = .dataLink
-                let paths = [record.sourcePath, record.destinationPath] + [record.backupPath].compactMap { $0 }
+                let paths = record.recordedPaths
                 let detail: String
                 let recommendation: String
                 switch record.kind {
@@ -373,7 +388,7 @@ public struct DoctorChecker {
             switch finding.code {
             case .linkTargetUnavailable, .linkCircular:
                 fixes.append(fixUnreachableLink(finding, consulted: consulted, dryRun: dryRun))
-            case .incompleteOperation where finding.category == .dataLink:
+            case .incompleteOperation where finding.category == .dataLink || isAppMove(finding, in: consulted):
                 fixes.append(fixInterruptedMove(finding, consulted: consulted, dryRun: dryRun))
             case .localDataDetected where finding.category == .dataLink:
                 fixes.append(fixOrphanedMoveCopy(finding, consulted: consulted, dryRun: dryRun))
@@ -533,13 +548,26 @@ public struct DoctorChecker {
         }
         let records = consulted.flatMap { volume in
             moveJournal.listIncompleteMoves(on: URL(fileURLWithPath: volume.info.mountPoint)).map { ($0, volume.info.mountPoint) }
-        }.filter { $0.0.sourcePath == source && $0.0.destinationPath == destination }
+        }.filter { $0.0.matches(finding) }
         guard let (record, mountPoint) = records.first else {
             return DoctorFix(
                 code: finding.code, name: finding.name, paths: finding.paths,
                 status: .skipped,
                 detail: "No interrupted move journal for \(source); the volume may be disconnected."
             )
+        }
+        // `ditto` outlives a killed MacBay and keeps writing, so cleaning up now could race with it.
+        switch copyActivity(for: record) {
+        case .none: break
+        case .running:
+            return DoctorFix(code: finding.code, name: finding.name, paths: finding.paths, status: .skipped,
+                detail: "The interrupted operation is still copying files. Nothing was changed; wait for it to finish, then run 'mb doctor --fix' again.")
+        case .unknown:
+            return DoctorFix(code: finding.code, name: finding.name, paths: finding.paths, status: .skipped,
+                detail: "MacBay could not check whether files are still being copied. Nothing was changed.")
+        }
+        if record.isApplicationMove {
+            return fixInterruptedAppMove(record, finding: finding, volume: URL(fileURLWithPath: mountPoint), dryRun: dryRun)
         }
         func manual(_ detail: String) -> DoctorFix {
             DoctorFix(code: finding.code, name: finding.name, paths: finding.paths, status: .skipped, detail: detail)
@@ -646,6 +674,74 @@ public struct DoctorChecker {
                 status: .skipped,
                 detail: "The interrupted move already completed; re-run 'mb doctor'."
             )
+        }
+    }
+
+    private enum CopyActivity { case none, running, unknown }
+
+    private func copyActivity(for record: MoveOperationRecord) -> CopyActivity {
+        guard let result = try? commandRunner.run("/bin/ps", arguments: ["-axww", "-o", "command="]), result.status == 0 else {
+            return .unknown
+        }
+        let targets = [record.destinationPath, record.backupPath].compactMap { $0 }
+        let isRunning = result.standardOutput.split(separator: "\n").contains { line in
+            line.hasPrefix("/usr/bin/ditto ") && targets.contains { line.hasSuffix(" " + $0) }
+        }
+        return isRunning ? .running : .none
+    }
+
+    /// Adoptions and repairs also report application links, but have their own recovery.
+    private func isAppMove(_ finding: DoctorFinding, in consulted: [ConsultedVolume]) -> Bool {
+        consulted.contains { volume in
+            moveJournal.listIncompleteMoves(on: URL(fileURLWithPath: volume.info.mountPoint))
+                .contains { $0.isApplicationMove && $0.matches(finding) }
+        }
+    }
+
+    private func fixInterruptedAppMove(
+        _ record: MoveOperationRecord,
+        finding: DoctorFinding,
+        volume: URL,
+        dryRun: Bool
+    ) -> DoctorFix {
+        func result(_ status: DoctorFixStatus, _ detail: String) -> DoctorFix {
+            DoctorFix(code: finding.code, name: finding.name, paths: finding.paths, status: status, detail: detail)
+        }
+        let recovery = AppMoveRecovery(fileManager: fileManager)
+        let plan = recovery.plan(record, on: volume)
+        let outcome: (planned: String, done: String)
+        switch plan.action {
+        case .manual:
+            return result(.skipped, "\(plan.state) \(plan.nextStep) Nothing was changed.")
+        case .discardCopy:
+            outcome = ("Would remove the unfinished external copy at \(record.destinationPath)",
+                       "Removed the unfinished external copy; retry 'mb dock \(record.sourcePath)'.")
+        case .putBackOriginal:
+            outcome = ("Would put the original app back at \(record.sourcePath) and remove the unlinked copy at \(record.destinationPath)",
+                       "Put the original app back at \(record.sourcePath).")
+        case .finishMove:
+            outcome = ("Would save the MacBay record for the app at \(record.destinationPath)",
+                       "Saved the MacBay record for \(record.name).")
+        case .discardRestore:
+            outcome = ("Would remove the unfinished local copy at \(record.backupPath ?? "")",
+                       "Removed the unfinished local copy; retry 'mb undock \(record.sourcePath)'.")
+        case .relink:
+            outcome = ("Would link \(record.sourcePath) to \(record.destinationPath) again and remove the unfinished local copy",
+                       "Linked \(record.sourcePath) to the external app again.")
+        case .finishRestore:
+            outcome = ("Would remove the old MacBay record for \(record.sourcePath)",
+                       "Removed the old MacBay record for \(record.name).")
+        }
+        guard !dryRun else { return result(.planned, outcome.planned) }
+        do {
+            let done = try operationLock.withVolumeLock(on: volume) {
+                try recovery.perform(plan, record: record, on: volume)
+            }
+            return done
+                ? result(.fixed, outcome.done)
+                : result(.skipped, "The app or its journal changed since it was checked. Nothing was changed; run 'mb doctor' again.")
+        } catch {
+            return result(.failed, "Could not finish the interrupted operation: \(error.localizedDescription)")
         }
     }
 

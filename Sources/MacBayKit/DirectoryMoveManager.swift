@@ -171,7 +171,7 @@ public struct DirectoryMoveManager {
             do {
                 try replacement.install(verifying: verification)
             } catch {
-                discardJournalIfRolledBack(record, on: volume)
+                journal.removeMoveIfRolledBack(record, on: volume)
                 throw error
             }
             try journal.saveMove(record.updatingPhase(.linkSwapped), on: volume)
@@ -529,7 +529,7 @@ public struct DirectoryMoveManager {
             do {
                 try replacement.install(verifying: verification)
             } catch {
-                discardJournalIfRolledBack(record, on: volume)
+                journal.removeMoveIfRolledBack(record, on: volume)
                 throw error
             }
             try journal.saveMove(record.updatingPhase(.linkSwapped), on: volume)
@@ -688,15 +688,6 @@ public struct DirectoryMoveManager {
                 details: result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
-    }
-
-    /// A swap that put the original back and removed the copy left nothing to recover.
-    private func discardJournalIfRolledBack(_ record: MoveOperationRecord, on volume: URL) {
-        let source = URL(fileURLWithPath: record.sourcePath)
-        guard fileManager.fileExists(atPath: source.path), !isSymbolicLink(source),
-              !fileManager.fileExists(atPath: record.backupPath ?? ""),
-              !fileManager.fileExists(atPath: record.destinationPath) else { return }
-        journal.removeMove(id: record.id, on: volume)
     }
 
     private func isSymbolicLink(_ url: URL) -> Bool {

@@ -11,79 +11,97 @@ struct GUIDeveloperView: View {
                 HStack(alignment: .top, spacing: 10) {
                     GUISectionIcon(section: .developer)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Xcode Storage").fontWeight(.medium)
-                        Text("Choose what to move or clean, then review the affected paths.")
+                        Text("Xcode Data").fontWeight(.medium)
+                        Text("Choose what to move or delete. Nothing changes until you confirm.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                GUIVolumePicker(store: store)
+                GUIVolumePicker(store: store, title: "Move to")
             }
             Section {
-                Toggle("iOS DeviceSupport", isOn: $store.xcodeSelection.moveDeviceSupport)
-                Toggle("Archives", isOn: $store.xcodeSelection.moveArchives)
-                Picker("Derived Data", selection: $store.xcodeSelection.derivedData) {
+                Toggle(isOn: $store.xcodeSelection.moveDeviceSupport) {
+                    option("Device support files", "iOS DeviceSupport: used to debug on your devices")
+                }
+                Toggle(isOn: $store.xcodeSelection.moveArchives) {
+                    option("App archives", "Archives: builds you made to share or submit")
+                }
+                Picker(selection: $store.xcodeSelection.derivedData) {
                     ForEach(GUIXcodeSelection.DerivedDataAction.allCases, id: \.self) { action in
                         Text(action.rawValue).tag(action)
                     }
+                } label: {
+                    option("Build data", "DerivedData: Xcode creates it again when you build")
                 }
             } header: {
-                Text("Move to External Drive")
+                Text("Move")
             } footer: {
-                Text("Moved folders keep their original paths through links. The external drive must remain connected.")
+                Text("Xcode finds moved data in the same place. Keep the drive connected while you use Xcode.")
             }
             Section {
-                Toggle("Remove Xcode and simulator caches", isOn: $store.xcodeSelection.cleanCaches)
-                Toggle("Delete unavailable simulators", isOn: $store.xcodeSelection.deleteUnavailableSimulators)
+                Toggle(isOn: $store.xcodeSelection.cleanCaches) {
+                    option("Xcode and simulator caches", "Created again when needed")
+                }
+                Toggle(isOn: $store.xcodeSelection.deleteUnavailableSimulators) {
+                    option("Unavailable simulators", "Simulators this version of Xcode can't run, and the data in them")
+                }
             } header: {
-                Text("Cleanup")
+                Text("Delete")
             } footer: {
-                Text("Cleanup permanently removes the selected data and requires a separate confirmation. Build data and caches can be recreated.")
+                Text("Deleted items can't be recovered. You confirm this separately.")
             }
             Section {
                 HStack {
                     if store.isPreparingPreview { ProgressView().controlSize(.small) }
                     Spacer()
-                    Button("Review Changes…") { Task { await store.previewXcode() } }
+                    Button("Continue…") { Task { await store.previewXcode() } }
                         .disabled(store.selectedVolume == nil || !store.xcodeSelection.hasActions || !store.canPrepareWorkflow)
                 }
             } footer: {
-                Text("Quit Xcode before reviewing or applying changes.")
+                Text(store.selectedVolume == nil ? "Choose an external drive above to continue." : "Quit Xcode first. You can check everything before it runs.")
             }
-            Section("Discovered Developer Data") {
+            Section("Developer Folders on This Mac") {
                 if candidates.isEmpty {
-                    Text(store.isScanning ? "Scanning developer data…" : "No developer cache candidates found.")
+                    Text(store.isScanning ? "Checking developer folders…" : "No developer folders found.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(candidates) { candidate in
                     GUIDataRow(name: candidate.name, detail: candidate.path, size: candidate.sizeBytes, symbol: "folder")
                 }
             }
-            Section("Managed Data") {
-                if managed.isEmpty { Text("No managed developer data on connected volumes.").foregroundStyle(.secondary) }
+            Section("Already on Your Drive") {
+                if managed.isEmpty { Text("No developer data moved yet, or its drive isn't connected.").foregroundStyle(.secondary) }
                 ForEach(managed) { item in
                     GUIDataRow(name: item.name, detail: item.externalPath, size: item.sizeBytes, symbol: "link")
                 }
             }
         }.formStyle(.grouped).disabled(store.isPerformingMutation)
     }
+
+    private func option(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
 }
 
 struct GUICleanupView: View {
     @ObservedObject var store: GUIStore
+    private var available: Set<String> { Set(store.cacheItems.filter { !$0.isRunning }.map(\.id)) }
     var body: some View {
         Form {
             Section {
                 HStack {
-                    Text("Review caches that apps can recreate.").foregroundStyle(.secondary)
+                    Text("Choose what to clear. Nothing is deleted until you confirm.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Scan Again") { Task { await store.scanCaches() } }.disabled(store.isScanningCaches)
+                    Button("Check Again") { Task { await store.scanCaches() } }.disabled(store.isScanningCaches)
                 }
             }
             Section {
                 if store.isScanningCaches {
-                    ProgressView("Scanning disposable caches…").controlSize(.small)
+                    ProgressView("Checking caches…").controlSize(.small)
                 } else if store.cacheItems.isEmpty {
-                    Text("No disposable caches found.").foregroundStyle(.secondary)
+                    Text("No caches to clear.").foregroundStyle(.secondary)
                 } else {
                     ForEach(store.cacheItems) { item in
                         HStack(spacing: 10) {
@@ -97,31 +115,42 @@ struct GUICleanupView: View {
                                 .disabled(item.isRunning).accessibilityLabel("Select " + item.appName)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(item.appName).fontWeight(.medium)
-                                Text(item.category.displayName).font(.caption).foregroundStyle(.secondary)
+                                Text(item.category.plainName).font(.caption).foregroundStyle(.secondary)
                                 Text(item.path).font(.caption).foregroundStyle(.tertiary).textSelection(.enabled)
+                                    .lineLimit(1).truncationMode(.middle).help(item.path)
                             }
                             Spacer()
-                            if item.isRunning { GUIBadge(title: "Running · Skipped", color: .orange) }
+                            if item.isRunning { GUIBadge(title: "Open now · Quit it to clear", color: .orange) }
                             Text(GUIFormat.bytes(item.sizeBytes)).font(.caption).monospacedDigit()
                         }.padding(.vertical, 3)
                     }
                 }
             } header: {
-                Text("Disposable Caches")
+                HStack {
+                    Text("Caches")
+                    Spacer()
+                    if !available.isEmpty {
+                        let all = store.selectedCacheIDs.isSuperset(of: available)
+                        Button(all ? "Deselect All" : "Select All") { store.selectedCacheIDs = all ? [] : available }
+                            .buttonStyle(.link).disabled(store.isScanningCaches)
+                    }
+                }
             } footer: {
-                Text("Accounts, sign-in sessions, preferences, and databases are excluded.")
+                Text("Accounts, sign-ins, and settings stay. Only files that apps can do without are listed.")
             }
         }
         .formStyle(.grouped)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack {
-                Text("\(store.selectedCaches.count) selected · \(GUIFormat.bytes(store.selectedCaches.reduce(0) { $0 + $1.sizeBytes }))")
+                Text(store.selectedCaches.isEmpty ? "Nothing selected"
+                    : "\(store.selectedCaches.count) selected · \(GUIFormat.bytes(store.selectedCaches.reduce(0) { $0 + $1.sizeBytes }))")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Preview Cleanup…") { Task { await store.previewCleanup() } }
+                Button("Clear Selected…") { Task { await store.previewCleanup() } }
                     .guiButton(prominent: true)
                     .disabled(store.selectedCaches.isEmpty || store.isPreparingPreview || store.isScanningCaches)
-            }.padding(.horizontal, 20).padding(.vertical, 12)
+            }.padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
+                .overlay(alignment: .top) { Divider() }
         }
     }
 }

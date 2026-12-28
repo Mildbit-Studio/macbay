@@ -69,7 +69,13 @@ final class MacBayAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             ? "Keep MacBay open until your default drive has been saved."
             : "Keep MacBay open and the original drive connected until the operation finishes."
         alert.addButton(withTitle: "Continue")
-        alert.runModal()
+        showWindow()
+        guard let window else { alert.runModal(); return }
+        // Attach the notice to the open sheet. As a separate window it opens behind that sheet when
+        // the quit request arrives while another app is in front, such as from the Dock.
+        let host = window.attachedSheet ?? window
+        guard host.attachedSheet == nil else { return }
+        alert.beginSheetModal(for: host)
     }
 
     @objc private func showWindow() {

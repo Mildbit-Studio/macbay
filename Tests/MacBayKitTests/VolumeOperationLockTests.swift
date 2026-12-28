@@ -77,13 +77,14 @@ final class VolumeOperationLockTests: XCTestCase {
         let lockURL = MacBayPaths.operationLockURL(on: volumeURL)
         let thread1Started = DispatchSemaphore(value: 0)
         let thread2Done = DispatchSemaphore(value: 0)
+        let releaseThread1 = DispatchSemaphore(value: 0)
         var thread2Error: Error?
 
         let thread1 = Thread {
             do {
                 try lock.withVolumeLock(on: self.volumeURL) {
                     thread1Started.signal()
-                    _ = thread2Done.wait(timeout: .now() + 5)
+                    _ = releaseThread1.wait(timeout: .now() + 5)
                 }
             } catch {
                 XCTFail("Thread 1 failed: \(error)")
@@ -105,7 +106,8 @@ final class VolumeOperationLockTests: XCTestCase {
         }
         thread2.start()
 
-        _ = thread2Done.wait(timeout: .now() + 5)
+        XCTAssertEqual(thread2Done.wait(timeout: .now() + 5), .success)
+        releaseThread1.signal()
 
         guard let mbError = thread2Error as? MacBayError else {
             return XCTFail("Expected MacBayError on thread 2, got \(String(describing: thread2Error))")

@@ -60,7 +60,7 @@ final class GUIXcodeStorageTests: XCTestCase {
             xcodeRunning: false, unavailableSimulatorIDs: [], fingerprints: [:])
         let preview = GUIXcodeWorkflow.preview(plan)
         XCTAssertFalse(preview.canExecute)
-        XCTAssertTrue(preview.blockedReason?.contains("No selected Xcode data") == true)
+        XCTAssertTrue(preview.blockedReason?.contains("nothing to move or delete") == true)
         XCTAssertFalse(preview.accepts(GUIActionConfirmation(previewID: preview.id, reviewed: true)))
     }
 
@@ -138,7 +138,9 @@ final class GUIXcodeStorageTests: XCTestCase {
         selection.deleteUnavailableSimulators = true
         let preview = try await live.previewXcode(volumePath: volume.path, options: selection.options)
         XCTAssertTrue(preview.requiresXcodeRemovalConfirmation)
-        XCTAssertTrue(preview.detail.rows.contains { $0.value.contains("SIM-UNAVAILABLE") })
+        XCTAssertTrue(preview.detail.rows.contains { $0.label == "Unavailable simulators" && $0.value == "Delete · 1" })
+        XCTAssertTrue(preview.detail.rows.contains { $0.label == "Build data" && $0.value == "Delete" })
+        XCTAssertTrue(preview.detail.technicalRows.contains { $0.value.contains("SIM-UNAVAILABLE") })
         XCTAssertTrue(runner.mutations.isEmpty)
         do {
             _ = try await live.executeAction(GUIActionConfirmation(previewID: preview.id, reviewed: true), progress: { _ in })

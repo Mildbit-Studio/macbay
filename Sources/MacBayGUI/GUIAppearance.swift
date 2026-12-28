@@ -27,3 +27,18 @@ struct GUIWindowAppearance: NSViewRepresentable {
         }
     }
 }
+
+/// AppKit refuses to quit while a sheet is open and never asks the app delegate, so the person
+/// gets no reason. Sheets that change files hand that decision back to the delegate, which
+/// blocks quitting during an operation and explains why.
+struct GUISheetTerminationPolicy: NSViewRepresentable {
+    final class PolicyView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.preventsApplicationTerminationWhenModal = false
+        }
+    }
+
+    func makeNSView(context: Context) -> PolicyView { PolicyView() }
+    func updateNSView(_ view: PolicyView, context: Context) {}
+}

@@ -1,7 +1,7 @@
 import Foundation
 import MacBayKit
 
-public enum GUISection: String, CaseIterable, Identifiable {
+public enum GUISection: String, CaseIterable, Identifiable, Sendable {
     case overview, applications, developer, cleanup, updates, recovery, diagnostics, history
     public var id: Self { self }
     public var title: String {
@@ -28,11 +28,6 @@ public enum GUISection: String, CaseIterable, Identifiable {
         case .history: return "clock.arrow.circlepath"
         }
     }
-}
-
-public enum GUIAppLocation: String, CaseIterable, Identifiable {
-    case onMac = "On Mac", external = "External", all = "All"
-    public var id: Self { self }
 }
 
 public struct GUIApplication: Equatable, Identifiable, Sendable {
@@ -118,14 +113,22 @@ public struct GUIPreview: Identifiable, Sendable {
     public let rows: [GUIInfoRow]
     public let messages: [String]
     public let needsReview: Bool
+    public let warnings: [String]
+    /// Paths, identifiers, and engine output. Always available, but folded away.
+    public let technicalRows: [GUIInfoRow]
+    public let technicalMessages: [String]
 
     public init(title: String, subtitle: String, rows: [GUIInfoRow], messages: [String] = [],
-                needsReview: Bool = false) {
+                needsReview: Bool = false, warnings: [String] = [], technicalRows: [GUIInfoRow] = [],
+                technicalMessages: [String] = []) {
         self.title = title
         self.subtitle = subtitle
         self.rows = rows
         self.messages = messages
         self.needsReview = needsReview
+        self.warnings = warnings
+        self.technicalRows = technicalRows
+        self.technicalMessages = technicalMessages
     }
 }
 

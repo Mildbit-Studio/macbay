@@ -48,23 +48,23 @@ A standard toolbar contains back/forward navigation, the current page title, the
 toggle, and Refresh. Sidebar selections and links inside pages share navigation history.
 Storage, Developer Data, Cleanup, Update Center, Recovery, Diagnostics, and History use
 native grouped forms, following System Settings spacing and section backgrounds.
-Applications retains its native table and details panel. Light/dark appearances follow
+Applications uses the same grouped rows, with each action next to its app. Light/dark appearances follow
 the system or the user's existing appearance setting. Reduce Motion is respected.
 The default content size is 900 × 700, with an 800 × 580 minimum.
 
 ## Desktop scope
 
-- **Overview**: real internal/external capacity, drive selection, candidate app sizes, warnings, and recent history.
+- **Overview**: how much space can be freed now, the actions that free it, and anything waiting for the user (updates, interrupted operations, Diagnostics findings). The estimate excludes blocked apps, apps that are local only for an update, running apps' caches, and all app moves while no drive is selected. A failed check is shown as unfinished, never as a clean result.
 - **Menu bar**: connected internal/external gauges with used percentages by default. Choose Combined storage or Available space in Settings or the popover; preferences persist across launches. The external gauge follows the same selected destination as Overview. The popover shows each disk and their combined available space. Combined percentage is weighted by disk capacity and includes only the selected connected external drive. Disconnected, unselected, loading, and unreadable disks never retain stale external capacity.
-- **Applications**: native table, search, local/external filters, compatibility status, app details, and confirmed single-app moves and restores. Finder and copy-path actions are available from app details and the context menu; Command-F focuses search.
-- **Developer Data**: discovered and managed data plus confirmed Xcode storage execution. DeviceSupport and Archives moves are selected by default. DerivedData has mutually exclusive Keep, Move, and Remove choices. Cache and unavailable-simulator removal are off by default and require their own acknowledgment. Review shows source/destination paths, copy size, free space, cleanup locations, and exact simulator IDs. Empty plans explain why execution is disabled.
-- **Cleanup**: shared cache whitelist, explicit selection, running-app exclusion, preview, and a separate acknowledgment before permanent removal. Results retain skipped paths and individual failures.
+- **Applications**: apps on this Mac and on external drives in separate sections, search, plain-language compatibility status, and per-app buttons for confirmed moves, restores, and updates. Finder and copy-path actions are available from app details and the context menu; Command-F focuses search.
+- **Developer Data**: discovered and managed data plus confirmed Xcode storage execution. DeviceSupport and Archives moves are selected by default. DerivedData has mutually exclusive Keep, Move, and Remove choices. Cache and unavailable-simulator removal are off by default and require their own acknowledgment. The confirmation lists what will be moved or deleted, sizes, and free space; paths, cleanup locations, and exact simulator IDs are under Technical Details. Empty plans explain why execution is disabled.
+- **Cleanup**: shared cache whitelist, explicit selection with Select All, running-app exclusion, a per-app confirmation with paths under Technical Details, and a separate acknowledgment before permanent removal. Results retain skipped paths and individual failures.
 - **Update Center**: persisted update workflows, manual Prepare → vendor update → Finish, and supported managed Kiro CLI updates.
 - **Recovery Center**: grouped interrupted repairs, updates, adoptions, moves, and restores; confirmed repair rollback and update resume/finish actions, with manual CLI guidance for other states.
 - **Diagnostics**: shared doctor findings and exact recommended next actions.
 - **History**: existing CLI operation records, including partial and failed results.
 - **Setup**: choose an external drive, check APFS identity, free space, application/cache access, and run the first diagnosis. Saving the selected drive as the default requires an explicit toggle; skipping setup does not change configuration.
-- **Settings**: a separate native window with system/light/dark appearance, compact rows, the app details panel, menu-bar visibility/display/values, and opt-in completion notifications.
+- **Settings**: a separate native window with system/light/dark appearance, compact rows, menu-bar visibility/display/values, and opt-in completion notifications.
 - **MacBay updates**: a manual stable-release check opens the official release page when a newer version is available. It does not download or install automatically.
 
 Xcode Storage, Applications, Cleanup, Update Center, and supported Recovery Center

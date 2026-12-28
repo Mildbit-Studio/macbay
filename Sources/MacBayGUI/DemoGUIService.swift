@@ -46,7 +46,7 @@ public actor DemoGUIService: GUIServiceProtocol {
             detail: "A demo adoption was interrupted.", paths: ["/Applications/Sample.app"],
             guidance: "Inspect the paths and review the CLI dry run before retrying adoption.",
             capability: .manual(command: "mb adopt 'Sample.app' --volume '/Volumes/KLEVV' --dry-run"))
-        return GUIRecoverySnapshot(items: (repairFinished ? [] : [repair]) + updates + [manual])
+        return GUIRecoverySnapshot(items: (repairFinished ? [] : [repair]) + updates + [manual] + GUIExamples.interruptedAppMoves)
     }
     public func previewRecovery(_ item: GUIRecoveryItem) throws -> GUIActionPreview {
         switch item.capability {
@@ -66,13 +66,13 @@ public actor DemoGUIService: GUIServiceProtocol {
         let existing = workflowRecords.first { $0.sourcePath == request.appPath }
         guard existing == request.expectedRecord else { throw GUIError.unavailable("Demo workflow changed. Refresh before retrying.") }
         guard request.action != .finish || existing != nil else { throw GUIError.unavailable("No demo workflow to finish.") }
+        let name = URL(fileURLWithPath: request.appPath).deletingPathExtension().lastPathComponent
         let preview = GUIActionPreview(kind: .update(request.action),
-            detail: GUIPreview(title: request.action == .finish ? "Finish App Update" : "Prepare App Update",
-                subtitle: "Sample data. This action is simulated and never changes real files.",
-                rows: [GUIInfoRow("Application", URL(fileURLWithPath: request.appPath).lastPathComponent),
-                       GUIInfoRow("Local path", request.appPath), GUIInfoRow("Original drive", "KLEVV SSD"),
-                       GUIInfoRow("Copy size", "600 MB"), GUIInfoRow("Signature", "Demo verification")],
-                messages: ["Prepare → Vendor update → Finish. Real workflows recheck paths, signatures, locks, and space."]),
+            detail: GUIPreview(title: request.action == .finish ? "Return \(name) to KLEVV SSD?" : "Get \(name) ready to update?",
+                subtitle: request.action == .finish ? "Do this after you update and quit \(name)."
+                                                    : "MacBay moves it to this Mac so its own updater can run.",
+                rows: [GUIInfoRow("Current version", "1.0"), GUIInfoRow("Drive", "KLEVV SSD"), GUIInfoRow("App size", "600 MB")],
+                technicalRows: [GUIInfoRow("Local app path", request.appPath), GUIInfoRow("Signature", "Demo verification")]),
             confirmTitle: "Simulate Action")
         pendingAction = (preview, .update(request))
         return preview
@@ -126,18 +126,16 @@ public actor DemoGUIService: GUIServiceProtocol {
         guard app.isRestore || volumePath != nil else {
             throw GUIError.unavailable("Choose an external drive.")
         }
-        let detail = GUIPreview(title: app.isRestore ? "Restore Preview" : "Move Preview",
-            subtitle: "Sample data. No real files are read or changed.",
-            rows: [GUIInfoRow("Application", app.displayName),
-                   GUIInfoRow("Source", app.isRestore ? app.externalPath ?? app.path : app.path),
-                   GUIInfoRow("Destination", app.isRestore ? app.path : (volumePath ?? "") + "/MacBay/Applications/" + app.name),
-                   GUIInfoRow("Copy size", GUIFormat.bytes(app.sizeBytes)),
-                   GUIInfoRow("Destination free", GUIFormat.bytes(app.isRestore ? GUIExamples.status.internalVolume.availableBytes : GUIExamples.status.externalVolumes[0].availableBytes))],
-            messages: ["The original application path is preserved.", "App update compatibility requires separate verification."],
-            needsReview: app.state == .review)
         let action: ApplicationMigrationAction = app.isRestore ? .restore : .move
-        let preview = GUIActionPreview(kind: .migration(action), detail: detail, confirmTitle: "Simulate Migration",
-                                       requiresRiskAcknowledgment: app.state == .review)
+        let external = app.externalPath ?? (volumePath ?? "") + "/MacBay/Applications/" + app.name
+        let size = app.sizeBytes ?? 0
+        let free = app.isRestore ? GUIExamples.status.internalVolume.availableBytes : GUIExamples.status.externalVolumes[0].availableBytes
+        let report = MigrationResult(operation: action.rawValue, name: app.name,
+            sourcePath: app.isRestore ? external : app.path, destinationPath: app.isRestore ? app.path : external,
+            sizeBytes: size, dryRun: true, messages: [])
+        let preview = GUIMoveWorkflow.preview(app: app, driveName: "KLEVV SSD", report: report,
+            space: .init(available: free, freeAfterCopy: Int64(free) - Int64(size), shortfall: 0, isSufficient: true),
+            requiresRisk: app.state == .review, technical: [GUIInfoRow("Drive UUID", "DEMO-VOLUME")])
         pendingAction = (preview, .migration(action, app.path))
         return preview
     }
@@ -145,21 +143,17 @@ public actor DemoGUIService: GUIServiceProtocol {
         guard !items.isEmpty, !items.contains(where: \.isRunning) else {
             throw GUIError.unavailable("Select caches from apps that are not running.")
         }
-        let preview = GUIActionPreview(kind: .cleanup,
-            detail: GUIPreview(title: "Cleanup Preview", subtitle: "Sample data. No caches will be deleted.",
-                rows: items.map { GUIInfoRow($0.appName, $0.path + " · " + GUIFormat.bytes($0.sizeBytes)) },
-                messages: ["Accounts, sessions, preferences, and databases are excluded."]),
-            confirmTitle: "Simulate Cleanup")
+        let preview = GUICleanupWorkflow.preview(items)
         pendingAction = (preview, .cleanup(items.map(\.id)))
         return preview
     }
     public func previewXcode(volumePath: String, options: XcodeDoctorOptions) throws -> GUIActionPreview {
         pendingAction = nil
         guard !options.force, !options.actionDescriptions.isEmpty else {
-            throw GUIError.unavailable("Select at least one Xcode storage action.")
+            throw GUIError.unavailable("Choose something to move or delete first.")
         }
         let plan = GUIExamples.xcodePlan(volumePath: volumePath, options: options)
-        let preview = GUIXcodeWorkflow.preview(plan, demo: true)
+        let preview = GUIXcodeWorkflow.preview(plan, driveName: "KLEVV SSD")
         pendingAction = (preview, .xcode(plan))
         return preview
     }
@@ -189,6 +183,24 @@ public enum GUIExamples {
             options: options, report: report, xcodeRunning: false,
             unavailableSimulatorIDs: options.deleteUnavailableSimulators ? ["DEMO-UNAVAILABLE-SIMULATOR"] : [], fingerprints: [:])
     }
+    /// Worded like the live diagnostics: one stop MacBay can reverse and one that needs a person.
+    static let interruptedAppMoves: [GUIRecoveryItem] = {
+        let godot = "/Applications/Godot.app", godotCopy = "/Volumes/KLEVV/MacBay/Applications/Godot.app"
+        let original = "/Applications/.Godot.app.macbay-3F2A9C41-7B0E-4D52-9A6C-1E8D5B7F2043"
+        let rider = "/Applications/Rider.app", riderCopy = "/Volumes/KLEVV/MacBay/Applications/Rider.app"
+        return [
+            GUIRecoveryItem(id: "demo-move", source: .move, name: "Godot.app", phase: "copied",
+                detail: "Interrupted move of Godot.app (phase: copied). The app is missing from \(godot), but the original is safe at \(original).",
+                paths: [godot, godotCopy, original],
+                guidance: "'mb doctor --fix' can put the original back and remove the unlinked external copy. Add --dry-run to preview.",
+                capability: .manual(command: "mb doctor --volume '/Volumes/KLEVV' --fix --dry-run")),
+            GUIRecoveryItem(id: "demo-restore", source: .restore, name: "Rider.app", phase: "link_swapped",
+                detail: "Interrupted restore of Rider.app (phase: link_swapped). The app is at \(rider), and an external copy that may be partial or newer remains at \(riderCopy).",
+                paths: [rider, riderCopy, "/Applications/.Rider.app.macbay-restore-8C61E0D7-42BF-4A19-B5D3-60F9A2C7E184"],
+                guidance: "Open the local app to confirm it works, delete \(riderCopy), then run 'mb doctor --fix'.",
+                capability: .manual(command: nil))
+        ]
+    }()
     public static let repairRecord = RepairJournalRecord(id: "DEMO-REPAIR", appName: "Example.app",
         localPath: "/Applications/Example.app", externalPath: "/Volumes/KLEVV/MacBay/Applications/Example.app",
         backupPath: "/Volumes/KLEVV/MacBay/Backups/DEMO-REPAIR/Example.app",
@@ -221,13 +233,13 @@ public enum GUIExamples {
         generatedAt: "2026-11-06T01:24:00Z", minimumApplicationSizeBytes: 200 * 1024 * 1024,
         candidates: [
             AppCandidate(name: "Xcode.app", path: "/Applications/Xcode.app", sizeBytes: 21_800_000_000,
-                         kind: .application, compatibility: CompatibilityAssessment(grade: .popupRisk, reasons: ["Review privileged helper tools and app update compatibility."])),
+                         kind: .application, compatibility: CompatibilityAssessment(grade: .popupRisk, reasons: ["Application declares privileged helper tools", "Application contains LaunchServices helper tools"])),
             AppCandidate(name: "Android Studio.app", path: "/Applications/Android Studio.app",
                          sizeBytes: 14_200_000_000, kind: .application, compatibility: CompatibilityAssessment(grade: .safe)),
             AppCandidate(name: "Blender.app", path: "/Applications/Blender.app", sizeBytes: 3_100_000_000,
                          kind: .application, compatibility: CompatibilityAssessment(grade: .safe)),
             AppCandidate(name: "Docker.app", path: "/Applications/Docker.app", sizeBytes: 3_400_000_000,
-                         kind: .application, compatibility: CompatibilityAssessment(grade: .blocked, reasons: ["Virtualization components prevent relocation."])),
+                         kind: .application, compatibility: CompatibilityAssessment(grade: .blocked, reasons: ["Application requires virtualization entitlement"])),
             AppCandidate(name: "Slack.app", path: "/Applications/Slack.app", sizeBytes: 1_000_000_000,
                          kind: .application, compatibility: CompatibilityAssessment(grade: .safe)),
             AppCandidate(name: "Figma.app", path: "/Applications/Figma.app", sizeBytes: 900_000_000,
