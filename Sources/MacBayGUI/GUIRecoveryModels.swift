@@ -77,6 +77,14 @@ struct GUIRecoveryReader {
             for record in OperationJournal(fileManager: fileManager).listIncompleteMoves(on: url) where
                 same(record.volumePath, volume.path) && same(record.sourcePath, finding.paths[0]) && same(record.destinationPath, finding.paths[1]) {
                 let source: GUIRecoverySource = record.kind == .move ? .move : .restore
+                if let app = record.appRecoveryCommand(quotedVolume: quote(volume.path), fileManager: fileManager) {
+                    guard record.matches(finding) else { continue }
+                    matches.append(GUIRecoveryItem(id: source.rawValue + "|" + volume.path + "|" + record.id,
+                        source: source, name: record.name, phase: record.phase.rawValue, detail: finding.detail,
+                        paths: record.recordedPaths,
+                        guidance: finding.recommendation, capability: .manual(command: app.command)))
+                    continue
+                }
                 let command: String
                 let isXcodeMove = record.destinationPath.hasPrefix(MacBayPaths.xcodeRoot(on: url).path + "/")
                 if record.kind == .move, record.phase == .linkSwapped || record.phase == .manifestSaved || isXcodeMove {

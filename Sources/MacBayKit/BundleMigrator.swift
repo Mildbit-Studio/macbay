@@ -12,6 +12,7 @@ public struct BundleMigrator {
     private let spaceEstimator: SpaceEstimator
     private let symlinkResolver: SymlinkResolver
     private let operationLock: any VolumeOperationLocking
+    private let journal: OperationJournal
 
     public init(
         fileManager: FileManager = .default,
@@ -43,6 +44,7 @@ public struct BundleMigrator {
         )
         self.symlinkResolver = SymlinkResolver(fileManager: fileManager)
         self.operationLock = operationLock
+        self.journal = OperationJournal(fileManager: fileManager)
     }
 
     public func dock(
@@ -155,23 +157,45 @@ public struct BundleMigrator {
                 withIntermediateDirectories: true
             )
             let verification = try CopyVerification(original: source, fileManager: fileManager)
+            let replacement = SourceLinkReplacement(source: source, destination: destination, fileManager: fileManager)
+            // Recorded before the first change, so 'mb doctor' and Recovery can explain an interruption.
+            let record = MoveOperationRecord(
+                id: UUID().uuidString,
+                kind: .move,
+                name: source.lastPathComponent,
+                sourcePath: source.path,
+                destinationPath: destination.path,
+                backupPath: replacement.backup.path,
+                volumePath: volume.path,
+                phase: .started,
+                timestamp: macBayTimestamp()
+            )
+            try journal.saveMove(record, on: volume)
             do {
                 progress?(.copying)
                 try runDitto(from: source, to: destination, totalBytes: sizeBytes, progress: progress)
                 try verification.requireComplete(copy: destination)
                 progress?(.verifyingSignature)
                 try verifyCodeSignature(at: destination)
+                try journal.saveMove(record.updatingPhase(.copied), on: volume)
             } catch {
                 if fileManager.fileExists(atPath: destination.path) {
                     try? fileManager.removeItemMakingWritable(at: destination)
                 }
+                journal.removeMoveIfRolledBack(record, on: volume)
                 throw error
             }
 
             // 7. 심볼릭 링크
             progress?(.updatingLink)
-            let replacement = SourceLinkReplacement(source: source, destination: destination, fileManager: fileManager)
-            try replacement.install(verifying: verification)
+            do {
+                try replacement.install(verifying: verification)
+            } catch {
+                journal.removeMoveIfRolledBack(record, on: volume)
+                throw error
+            }
+            // Must be saved before the original is deleted: earlier phases promise it is whole.
+            try journal.saveMove(record.updatingPhase(.linkSwapped), on: volume)
 
             // 8. manifest 저장
             progress?(.savingManifest)
@@ -195,6 +219,8 @@ public struct BundleMigrator {
             }
             // Recorded first, so a backup that cannot be removed still leaves a managed app.
             try replacement.removeBackup()
+            journal.removeMove(id: record.id, on: volume)
+            journal.removeSupersededMoves(by: record, on: volume)
 
             // 9. Dock 갱신
             progress?(.refreshingDock)
@@ -289,7 +315,33 @@ public struct BundleMigrator {
             let restored = source.deletingLastPathComponent().appendingPathComponent(
                 ".\(source.lastPathComponent).macbay-restore-\(UUID().uuidString)"
             )
+            let record = MoveOperationRecord(
+                id: UUID().uuidString,
+                kind: .restore,
+                name: source.lastPathComponent,
+                sourcePath: source.path,
+                destinationPath: destination.path,
+                backupPath: restored.path,
+                volumePath: targetVolume?.path ?? "",
+                phase: .started,
+                timestamp: macBayTimestamp()
+            )
+            // A full external drive must not stop an app from being brought back, so a journal
+            // that cannot be written is not an error here.
+            func checkpoint(_ phase: MoveOperationRecord.Phase) {
+                if let targetVolume { try? journal.saveMove(record.updatingPhase(phase), on: targetVolume) }
+            }
+            func clearJournal() {
+                if let targetVolume { journal.removeMove(id: record.id, on: targetVolume) }
+            }
+            /// Keeps the journal when the link or the unfinished copy could not be cleaned up.
+            func clearJournalIfUnchanged() {
+                if fileManager.fileExists(atPath: source.path), !fileManager.fileExists(atPath: restored.path) {
+                    clearJournal()
+                }
+            }
             try fileManager.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+            checkpoint(.started)
             progress?(.copying)
             do {
                 try runDitto(from: destination, to: restored, totalBytes: sizeBytes, progress: progress)
@@ -299,8 +351,10 @@ public struct BundleMigrator {
                 try verification.requireUnchanged(original: destination)
             } catch {
                 try? fileManager.removeItemMakingWritable(at: restored)
+                clearJournalIfUnchanged()
                 throw error
             }
+            checkpoint(.copied)
 
             // 기존 링크를 제거한 뒤 복원본 이동이 실패하면 /Applications에서 앱이 사라진다.
             // 이 경우 원래 링크를 되살려 외장 원본으로 다시 연결한다.
@@ -315,8 +369,10 @@ public struct BundleMigrator {
                 }
             } catch {
                 try? fileManager.removeItemMakingWritable(at: restored)
+                clearJournalIfUnchanged()
                 throw error
             }
+            checkpoint(.linkSwapped)
             // An app may have written through the link just before it was replaced.
             try verification.requireUnchangedAfterRestore(original: destination, restored: source)
             try fileManager.removeItemMakingWritable(at: destination)
@@ -326,6 +382,8 @@ public struct BundleMigrator {
                 try manifestStore.updating(on: volume) { manifest in
                     manifest.items.removeAll { $0.sourcePath == source.path || $0.externalPath == destination.path }
                 }
+                clearJournal()
+                journal.removeSupersededMoves(by: record, on: volume)
             }
 
             progress?(.refreshingDock)

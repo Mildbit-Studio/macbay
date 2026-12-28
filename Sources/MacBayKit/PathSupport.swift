@@ -311,6 +311,25 @@ public struct OperationJournal {
         try? fileManager.removeItem(at: url)
     }
 
+    /// A move that put the original back and removed the copy left nothing to recover.
+    func removeMoveIfRolledBack(_ record: MoveOperationRecord, on volume: URL) {
+        guard fileManager.fileExists(atPath: record.sourcePath),
+              (try? fileManager.destinationOfSymbolicLink(atPath: record.sourcePath)) == nil,
+              !fileManager.fileExists(atPath: record.backupPath ?? ""),
+              !fileManager.fileExists(atPath: record.destinationPath) else { return }
+        removeMove(id: record.id, on: volume)
+    }
+
+    /// Drops earlier interrupted attempts once the same app was moved or restored successfully.
+    /// An attempt whose hidden copy still exists is kept, because that copy needs a decision.
+    func removeSupersededMoves(by record: MoveOperationRecord, on volume: URL) {
+        for old in listIncompleteMoves(on: volume) where old.sourcePath == record.sourcePath
+            && old.destinationPath == record.destinationPath
+            && !fileManager.fileExists(atPath: old.backupPath ?? "") {
+            removeMove(id: old.id, on: volume)
+        }
+    }
+
     public func listIncompleteMoves(on volume: URL) -> [MoveOperationRecord] {
         let dir = MacBayPaths.operationsRoot(on: volume)
         guard fileManager.fileExists(atPath: dir.path),

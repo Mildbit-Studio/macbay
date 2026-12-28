@@ -239,7 +239,22 @@ public struct DefaultTUIService: @unchecked Sendable, TUIServiceProtocol {
                 && finding.paths.count >= 2
                 && samePath($0.sourcePath, finding.paths[0])
                 && samePath($0.destinationPath, finding.paths[1])
+                && ($0.matches(finding) || $0.backupPath == nil || finding.paths.count < 3)
         }) {
+            if let app = record.appRecoveryCommand(quotedVolume: "\"\(volumePath)\"", fileManager: fileManager) {
+                return RecoveryItem(
+                    id: "\(record.kind.rawValue)|\(record.id)|\(volumePath)",
+                    source: record.kind == .move ? .move : .restore,
+                    name: record.name,
+                    phase: record.phase.rawValue,
+                    detail: finding.detail,
+                    paths: record.recordedPaths,
+                    volumePath: volumePath,
+                    capability: .manual(command: app.command),
+                    guidance: finding.recommendation,
+                    doctorFinding: finding
+                )
+            }
             switch record.kind {
             case .move:
                 if record.phase == .linkSwapped || record.phase == .manifestSaved {

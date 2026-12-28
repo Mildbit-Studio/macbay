@@ -374,7 +374,9 @@ mb doctor --fix --yes      # 跳过确认
 mb doctor --fix --dry-run  # 仅预览修复计划，不修改文件
 ```
 
-**`--fix` 的修复范围**：仅限 `link_target_unavailable`/`link_circular` 中恰好有一条清单记录声称该源路径、且其外部副本存在的情形 —— 将链接重新指向该副本。链接只会被重新指向卷的 `MacBay/` 布局内的路径；替换前会再次确认该路径仍是链接；修复在与 `dock`/`repair` 相同的按卷锁下运行；修复失败也不会删除任何数据。`record_source_missing` 有意不自动修复 —— 源链接缺失往往是用户有意删除 —— 它会与其他需要人工判断的发现（`local_data_detected`、`record_target_missing`、`link_record_mismatch`、卷或清单问题、未完成的操作）一起在 `Repairs` 部分中标记为跳过；修复完成后会重新扫描，使摘要反映修复后的状态。
+应用的迁移和恢复同样会写入日志。如果中途中断，`mb doctor` 和恢复中心会指出原应用的位置；只有在文件状态明确时，`mb doctor --fix` 才会完成或撤销操作。否则会保留所有副本，并说明下一步。
+
+**`--fix` 的修复范围**：状态明确的中断迁移，以及 `link_target_unavailable`/`link_circular` 中恰好有一条清单记录声称该源路径、且其外部副本存在的情形 —— 将链接重新指向该副本。链接只会被重新指向卷的 `MacBay/` 布局内的路径；替换前会再次确认该路径仍是链接；修复在与 `dock`/`repair` 相同的按卷锁下运行；修复失败也不会删除任何数据。`record_source_missing` 有意不自动修复 —— 源链接缺失往往是用户有意删除 —— 它会与其他需要人工判断的发现（`local_data_detected`、`record_target_missing`、`link_record_mismatch`、卷或清单问题、其他未完成的操作）一起在 `Repairs` 部分中标记为跳过；修复完成后会重新扫描，使摘要反映修复后的状态。
 
 **检查内容**：
 1. **应用程序链接**：解析 `/Applications` 中的所有符号链接（包括相对链接、链式链接与循环链接）。
