@@ -170,9 +170,11 @@ final class GUIRecoveryTests: XCTestCase {
         let service = DemoGUIService()
         let store = GUIStore(service: service, isDemo: true, monitorVolumes: false)
         await store.refresh()
-        let item = try XCTUnwrap(store.recoverySnapshot?.items.first { $0.source == .adopt })
-        await store.previewRecovery(item)
-        XCTAssertNil(store.actionPreview)
-        XCTAssertNil(store.actionResult)
+        for source in [GUIRecoverySource.adopt, .move, .restore] {
+            let item = try XCTUnwrap(store.recoverySnapshot?.items.first { $0.source == source })
+            await store.previewRecovery(item)
+            XCTAssertNil(store.actionPreview)
+            XCTAssertNil(store.actionResult)
+        }
     }
 }
