@@ -191,19 +191,19 @@ public enum GUIExamples {
     }
     /// Worded like the live diagnostics: one stop MacBay can reverse and one that needs a person.
     static let interruptedAppMoves: [GUIRecoveryItem] = {
-        let blender = "/Applications/Blender.app", blenderCopy = "/Volumes/KLEVV/MacBay/Applications/Blender.app"
-        let original = "/Applications/.Blender.app.macbay-3F2A9C41-7B0E-4D52-9A6C-1E8D5B7F2043"
-        let studio = "/Applications/Android Studio.app", studioCopy = "/Volumes/KLEVV/MacBay/Applications/Android Studio.app"
+        let godot = "/Applications/Godot.app", godotCopy = "/Volumes/KLEVV/MacBay/Applications/Godot.app"
+        let original = "/Applications/.Godot.app.macbay-3F2A9C41-7B0E-4D52-9A6C-1E8D5B7F2043"
+        let rider = "/Applications/Rider.app", riderCopy = "/Volumes/KLEVV/MacBay/Applications/Rider.app"
         return [
-            GUIRecoveryItem(id: "demo-move", source: .move, name: "Blender.app", phase: "copied",
-                detail: "Interrupted move of Blender.app (phase: copied). The app is missing from \(blender), but the original is safe at \(original).",
-                paths: [blender, blenderCopy, original],
+            GUIRecoveryItem(id: "demo-move", source: .move, name: "Godot.app", phase: "copied",
+                detail: "Interrupted move of Godot.app (phase: copied). The app is missing from \(godot), but the original is safe at \(original).",
+                paths: [godot, godotCopy, original],
                 guidance: "'mb doctor --fix' can put the original back and remove the unlinked external copy. Add --dry-run to preview.",
                 capability: .manual(command: "mb doctor --volume '/Volumes/KLEVV' --fix --dry-run")),
-            GUIRecoveryItem(id: "demo-restore", source: .restore, name: "Android Studio.app", phase: "link_swapped",
-                detail: "Interrupted restore of Android Studio.app (phase: link_swapped). The app is at \(studio), and an external copy that may be partial or newer remains at \(studioCopy).",
-                paths: [studio, studioCopy, "/Applications/.Android Studio.app.macbay-restore-8C61E0D7-42BF-4A19-B5D3-60F9A2C7E184"],
-                guidance: "Open the local app to confirm it works, delete \(studioCopy), then run 'mb doctor --fix'.",
+            GUIRecoveryItem(id: "demo-restore", source: .restore, name: "Rider.app", phase: "link_swapped",
+                detail: "Interrupted restore of Rider.app (phase: link_swapped). The app is at \(rider), and an external copy that may be partial or newer remains at \(riderCopy).",
+                paths: [rider, riderCopy, "/Applications/.Rider.app.macbay-restore-8C61E0D7-42BF-4A19-B5D3-60F9A2C7E184"],
+                guidance: "Open the local app to confirm it works, delete \(riderCopy), then run 'mb doctor --fix'.",
                 capability: .manual(command: nil))
         ]
     }()

@@ -61,8 +61,6 @@ struct GUIMainSidebarView: View {
             .environment(\.defaultMinListRowHeight, 30)
             .disabled(!store.canNavigate)
             VStack(alignment: .leading, spacing: 10) {
-                GUIVolumePicker(store: store).labelsHidden().controlSize(.small)
-                    .disabled(store.isPerformingMutation)
                 Button { store.showsSettings = true } label: { Label("Settings…", systemImage: "gearshape") }
                     .buttonStyle(.borderless)
                     .disabled(!store.canOpenSettings)
@@ -117,6 +115,7 @@ struct GUIMainContentView: View {
         .task {
             if !store.isDemo && !setupCompleted { store.requestSetup() }
             await store.start()
+            if !store.hasScannedCaches { await store.scanCaches() }
         }
         .task(id: store.section) {
             if store.section == .cleanup && !store.hasScannedCaches { await store.scanCaches() }
@@ -193,7 +192,6 @@ struct GUISettingsView: View {
     var openMainWindow: () -> Void = {}
     @AppStorage("macbay.gui.appearance") private var appearance = "system"
     @AppStorage("macbay.gui.compactRows") private var compactRows = false
-    @AppStorage("macbay.gui.showInspector") private var showInspector = true
 
     var body: some View {
         Form {
@@ -204,7 +202,6 @@ struct GUISettingsView: View {
                     Text("Dark").tag("dark")
                 }
                 Toggle("Compact application rows", isOn: $compactRows)
-                Toggle("Show app details panel", isOn: $showInspector)
             }
             Section {
                 GUIMenuBarSettings()
@@ -268,8 +265,9 @@ struct GUIEmptyView: View {
 
 struct GUIVolumePicker: View {
     @ObservedObject var store: GUIStore
+    var title = "Destination"
     var body: some View {
-        Picker("Destination", selection: $store.selectedVolumePath) {
+        Picker(title, selection: $store.selectedVolumePath) {
             Text("Choose an external drive").tag(String?.none)
             ForEach(store.statusReport?.externalVolumes ?? []) { volume in
                 Text(volume.name + " · " + GUIFormat.bytes(volume.availableBytes) + " free").tag(Optional(volume.path))

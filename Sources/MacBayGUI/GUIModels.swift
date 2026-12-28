@@ -1,7 +1,7 @@
 import Foundation
 import MacBayKit
 
-public enum GUISection: String, CaseIterable, Identifiable {
+public enum GUISection: String, CaseIterable, Identifiable, Sendable {
     case overview, applications, developer, cleanup, updates, recovery, diagnostics, history
     public var id: Self { self }
     public var title: String {
@@ -28,11 +28,6 @@ public enum GUISection: String, CaseIterable, Identifiable {
         case .history: return "clock.arrow.circlepath"
         }
     }
-}
-
-public enum GUIAppLocation: String, CaseIterable, Identifiable {
-    case onMac = "On Mac", external = "External", all = "All"
-    public var id: Self { self }
 }
 
 public struct GUIApplication: Equatable, Identifiable, Sendable {

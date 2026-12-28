@@ -29,9 +29,6 @@ public final class GUIStore: ObservableObject {
             }
         }
     }
-    @Published public var appLocation: GUIAppLocation = .onMac {
-        didSet { if appLocation != oldValue { selectedApplicationID = nil } }
-    }
     @Published public var search = ""
     @Published public var searchFocusRequest = 0
     @Published public var selectedApplicationID: String? {
@@ -110,17 +107,16 @@ public final class GUIStore: ObservableObject {
 
     public var applications: [GUIApplication] { GUIApplication.rows(scan: scanReport, status: statusReport) }
     public var visibleApplications: [GUIApplication] {
-        applications.filter { app in
-            (appLocation == .all || (appLocation == .external ? app.isExternal : !app.isExternal))
-                && (search.isEmpty || app.name.localizedCaseInsensitiveContains(search))
-        }
+        applications.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
     }
     public var selectedApplication: GUIApplication? { applications.first { $0.id == selectedApplicationID } }
     public var selectedVolume: StorageVolume? { statusReport?.externalVolumes.first { $0.path == selectedVolumePath } }
     public var selectedCaches: [PurgeItem] { cacheItems.filter { selectedCacheIDs.contains($0.id) && !$0.isRunning } }
     public var canPreviewApplication: Bool {
-        guard let app = selectedApplication, app.canPreview, canPrepareWorkflow else { return false }
-        return app.isRestore || selectedVolume != nil
+        selectedApplication.map(canPreview) ?? false
+    }
+    public func canPreview(_ app: GUIApplication) -> Bool {
+        app.canPreview && canPrepareWorkflow && (app.isRestore || selectedVolume != nil)
     }
     public var attentionCount: Int? {
         guard let doctorReport else { return nil }
@@ -130,9 +126,6 @@ public final class GUIStore: ObservableObject {
         var seen = Set<String>()
         return ((statusReport?.warnings ?? []) + (scanReport?.warnings ?? []) + (doctorReport?.warnings ?? []))
             .filter { seen.insert($0).inserted }
-    }
-    public var moveCandidateBytes: UInt64 {
-        applications.filter { !$0.isExternal && $0.canPreview }.reduce(0) { $0 + ($1.sizeBytes ?? 0) }
     }
     public var updateApplications: [GUIApplication] {
         applications.filter { app in app.state == .external && !updateRecords.contains { $0.sourcePath == app.path } }
@@ -279,6 +272,11 @@ public final class GUIStore: ObservableObject {
         hasScannedCaches = true
     }
 
+    public func previewApplication(_ app: GUIApplication) async {
+        guard canPreview(app) else { return }
+        selectedApplicationID = app.id
+        await previewApplication()
+    }
     public func previewApplication() async {
         guard canPreviewApplication, let app = selectedApplication else { return }
         let service = self.service

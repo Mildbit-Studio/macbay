@@ -16,7 +16,6 @@ final class GUI110Tests: XCTestCase {
         await store.confirmAction(GUIActionConfirmation(previewID: move.id, reviewed: true))
         XCTAssertEqual(store.applications.first { $0.path == path }?.state, .external)
         store.dismissAction()
-        store.appLocation = .external
         store.selectedApplicationID = path
         await store.previewApplication()
         let restore = try XCTUnwrap(store.actionPreview)
