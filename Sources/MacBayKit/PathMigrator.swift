@@ -74,11 +74,13 @@ public struct DirectoryMigrator {
                     throw MacBayError.unsupportedOperation("The destination manifest version is unsupported. Update MacBay before moving data.")
                 }
             }
+            let verification = try CopyVerification(original: source, fileManager: fileManager)
             try checkpoint(.started)
             do {
                 try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 progress?(.copying)
                 try runDitto(from: source, to: destination, totalBytes: sizeBytes, progress: progress)
+                try verification.requireComplete(copy: destination)
                 try verify?(destination)
             } catch {
                 if fileManager.fileExists(atPath: destination.path) {
@@ -91,7 +93,7 @@ public struct DirectoryMigrator {
             }
             try checkpoint(.copied)
             progress?(.updatingLink)
-            try replacement.install()
+            try replacement.install(verifying: verification)
             try checkpoint(.linkSwapped)
             if let volume {
                 progress?(.savingManifest)

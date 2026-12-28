@@ -149,10 +149,12 @@ public struct DirectoryMoveManager {
                 phase: .started,
                 timestamp: macBayTimestamp()
             )
+            let verification = try CopyVerification(original: source, fileManager: fileManager)
             try journal.saveMove(record, on: volume)
             do {
                 progress?(.copying)
                 try runDitto(from: source, to: destination, totalBytes: sizeBytes, progress: progress)
+                try verification.requireComplete(copy: destination)
             } catch {
                 if fileManager.fileExists(atPath: destination.path) {
                     try? fileManager.removeItemMakingWritable(at: destination)
@@ -166,7 +168,12 @@ public struct DirectoryMoveManager {
             try journal.saveMove(record.updatingPhase(.copied), on: volume)
 
             progress?(.updatingLink)
-            try replacement.install()
+            do {
+                try replacement.install(verifying: verification)
+            } catch {
+                discardJournalIfRolledBack(record, on: volume)
+                throw error
+            }
             try journal.saveMove(record.updatingPhase(.linkSwapped), on: volume)
             try replacement.removeBackup()
 
@@ -332,11 +339,20 @@ public struct DirectoryMoveManager {
                 phase: .started,
                 timestamp: macBayTimestamp()
             )
+            let target = RestoreTarget(source, fileManager: fileManager)
+            guard target.linkDestination != nil || !fileManager.fileExists(atPath: source.path) else {
+                throw MacBayError.unsupportedOperation(
+                    "Local data exists at \(source.path); inspect with 'mb doctor' before restoring."
+                )
+            }
+            let verification = try CopyVerification(original: destination, fileManager: fileManager)
             try? self.journal.saveMove(record, on: journalVolume)
             do {
                 try fileManager.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
                 progress?(.copying)
                 try runDitto(from: destination, to: restored, totalBytes: sizeBytes, progress: progress)
+                try verification.requireComplete(copy: restored)
+                try verification.requireUnchanged(original: destination)
             } catch {
                 if fileManager.fileExists(atPath: restored.path) {
                     try? fileManager.removeItemMakingWritable(at: restored)
@@ -349,25 +365,22 @@ public struct DirectoryMoveManager {
 
             // 기존 링크를 제거한 뒤 복원본 이동이 실패하면 원래 링크를 되살려 외장 원본으로 다시 연결한다.
             progress?(.updatingLink)
-            let linkDestination = (try? fileManager.destinationOfSymbolicLink(atPath: source.path))
-                ?? destination.path
-            if fileManager.fileExists(atPath: source.path) || isSymbolicLink(source) {
-                try fileManager.removeItem(at: source)
-            }
             do {
-                try fileManager.moveItemPreservingPermissions(at: restored, to: source)
+                try target.removeLink()
+                do {
+                    try fileManager.moveItemPreservingPermissions(at: restored, to: source)
+                } catch {
+                    target.reinstateLink()
+                    throw error
+                }
             } catch {
                 try? fileManager.removeItemMakingWritable(at: restored)
-                if !fileManager.fileExists(atPath: source.path) {
-                    try? fileManager.createSymbolicLink(
-                        atPath: source.path,
-                        withDestinationPath: linkDestination
-                    )
-                }
                 journal.removeMove(id: record.id, on: journalVolume)
                 throw error
             }
             try? journal.saveMove(record.updatingPhase(.linkSwapped), on: journalVolume)
+            // An app may have written through the link just before it was replaced.
+            try verification.requireUnchangedAfterRestore(original: destination, restored: source)
             try fileManager.removeItemMakingWritable(at: destination)
 
             if let volume = volume ?? inferredVolume(for: destination) {
@@ -494,10 +507,12 @@ public struct DirectoryMoveManager {
                 phase: .started,
                 timestamp: macBayTimestamp()
             )
+            let verification = try CopyVerification(original: source, fileManager: fileManager)
             try journal.saveMove(record, on: volume)
             do {
                 progress?(.copying)
                 try runDitto(from: source, to: destination, totalBytes: sizeBytes, progress: progress)
+                try verification.requireComplete(copy: destination)
             } catch {
                 if fileManager.fileExists(atPath: destination.path) {
                     try? fileManager.removeItemMakingWritable(at: destination)
@@ -511,7 +526,12 @@ public struct DirectoryMoveManager {
             try journal.saveMove(record.updatingPhase(.copied), on: volume)
 
             progress?(.updatingLink)
-            try replacement.install()
+            do {
+                try replacement.install(verifying: verification)
+            } catch {
+                discardJournalIfRolledBack(record, on: volume)
+                throw error
+            }
             try journal.saveMove(record.updatingPhase(.linkSwapped), on: volume)
             try replacement.removeBackup()
 
@@ -668,6 +688,15 @@ public struct DirectoryMoveManager {
                 details: result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
             )
         }
+    }
+
+    /// A swap that put the original back and removed the copy left nothing to recover.
+    private func discardJournalIfRolledBack(_ record: MoveOperationRecord, on volume: URL) {
+        let source = URL(fileURLWithPath: record.sourcePath)
+        guard fileManager.fileExists(atPath: source.path), !isSymbolicLink(source),
+              !fileManager.fileExists(atPath: record.backupPath ?? ""),
+              !fileManager.fileExists(atPath: record.destinationPath) else { return }
+        journal.removeMove(id: record.id, on: volume)
     }
 
     private func isSymbolicLink(_ url: URL) -> Bool {
