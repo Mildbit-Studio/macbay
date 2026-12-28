@@ -16,6 +16,9 @@
 
 MacBay 是一款专为 Apple Silicon Mac 设计的开发者优先存储外部化工具。它能够安全地将大型应用程序、Xcode DeviceSupport 数据以及各类开发者缓存迁移至外置 APFS 驱动器，同时无缝保持终端命令行工具（CLI）、LaunchAgent 和 macOS Dock 栏原有的访问路径不变。
 
+> [!NOTE]
+> 本页介绍的是 `develop` 分支上尚未发布的 1.10.0。Homebrew 安装的版本是 **1.8.0**，不包含 macOS 应用和 `mb backups`。请查看 [1.8.0 文档](https://github.com/Mildbit-Studio/macbay/blob/v1.8.0/docs/README.zh.md)，或运行 `mb --help` 查看当前版本支持的命令。
+
 [![CI](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg?logo=apple)](https://www.apple.com/macos/)
@@ -25,12 +28,14 @@ MacBay 是一款专为 Apple Silicon Mac 设计的开发者优先存储外部化
 
 ## 特性
 
+- **原生 macOS 应用（开发预览）**：以英文界面提供应用迁移与恢复、缓存清理、Xcode 存储管理、诊断和操作历史。更新中心引导完成外置应用的更新，恢复中心集中显示被中断的操作。所有更改都需要先预览并单独确认。
 - **交互式 TUI 模式 (`mb` / `mb tui`)**：在终端直接输入 `mb` 即可启动键盘控制的终端用户界面（TUI）。查看磁盘容量、浏览应用候选（Safe/Review/Blocked 状态）、安全进行 dry-run 预览与迁移/恢复、探索诊断结果及针对性建议。
 - **应用程序迁移 (`dock` / `undock` / `adopt`)**：将大型应用迁移至外置存储、恢复至内置磁盘，或在无需拷回内置磁盘的情况下将已有外置应用纳管至 MacBay 标准目录结构。自动刷新 Dock 栏图标与 LaunchServices 注册。
 - **修复备份管理 (`backups`)**：列出 `repair --action redock` 创建的备份（含保存版本、日期与逻辑大小），并仅删除不再需要的未引用备份。被操作/恢复日志引用或元数据无法验证的备份会受到保护。
+- **应用缓存清理 (`purge` / `pu`)**：清理可重新生成的 Chromium/Electron 缓存、ShipIt 更新文件和 Homebrew 下载，释放内置 SSD 空间。不会触碰账户、数据库或偏好设置。
 - **安全检查引擎 (`AppInspector`)**：自动分析应用程序包（App Bundle）的虚拟化权限（Entitlements）、内核/系统扩展（KEXT/System Extensions）以及硬编码重定位信号。
 - **Xcode DeviceSupport 管理 (`xcode`)**：迁移庞大的 iOS DeviceSupport 符号文件，同时确保 Xcode 无缝正常运行。保留原有的历史链接，并清理不可用的模拟器。
-- **任意目录迁移 (`move` / `unmove`)**：将任意目录——游戏库、虚拟机磁盘、数据集、媒体文件夹——迁移至 `<Volume>/MacBay/`，并采用与应用相同的清单跟踪符号链接模型进行管理。
+- **任意目录迁移 (`move` / `unmove`)**：将任意目录——游戏库、虚拟机磁盘、数据集、媒体文件夹——迁移至 `<Volume>/MacBay/Data/`，并采用与应用相同的清单跟踪符号链接模型进行管理。
 - **开发者缓存重定向 (`cache`)**：通过在 `~/.zshrc` 中注入清晰、隔离的配置块，将 npm、pnpm、Yarn、bun、uv、pip、Gradle、CocoaPods、Go 模块、Android 用户数据、Homebrew 下载以及 Hugging Face 的缓存路由至外置存储。
 - **自清理 (`teardown`)**：在卸载之前，用一条命令恢复所有受管应用与目录、移除托管缓存链接与 `~/.zshrc` 配置块，并忘记默认卷。
 - **严格的外置卷验证**：自动校验外置 APFS 文件系统，拒绝安装器 DMG、只读驱动器及内置磁盘。
@@ -47,6 +52,19 @@ MacBay 是一款专为 Apple Silicon Mac 设计的开发者优先存储外部化
 ---
 
 ## 安装方式
+
+### macOS 应用：开发预览
+
+目前还没有公开发布的应用，可以从源码构建：
+
+```sh
+git clone https://github.com/Mildbit-Studio/macbay.git
+cd macbay
+bash scripts/build-app.sh --dmg
+open .build/gui/MacBay.app
+```
+
+这样得到的是未经公证的开发版本。如需在不读取或更改真实应用的情况下体验界面，请运行 `bash scripts/run-app.sh --demo`。详情请参阅 [GUI 文档（英文）](gui-poc.md)。
 
 ### 方式 1：Homebrew（推荐）
 
@@ -111,7 +129,7 @@ sudo ln -sf /usr/local/bin/mb /usr/local/bin/macbay
 
 ```sh
 mb --version
-# 输出：1.2.1
+# 输出：1.10.0
 ```
 
 ---
@@ -665,6 +683,38 @@ mb teardown --volume /Volumes/ExternalSSD
 > [!IMPORTANT]
 > `teardown` 会把数据拷回内置磁盘。内置空间不足时对应项会报错中止，请先运行 `mb teardown --dry-run` 查看将要执行的操作。
 
+### 清理应用缓存（`purge`）
+
+扫描并清理内置 SSD 上可重新生成的缓存：
+
+```sh
+# 预览可清理的缓存和预计释放的空间
+mb purge --dry-run
+
+# 确认后清理
+mb purge
+
+# 不经确认直接执行
+mb purge --yes
+
+# 仅清理指定应用
+mb purge --app Slack
+
+# 包括正在运行的应用的缓存
+mb purge --include-running
+
+# 包括诊断报告和日志（~/Library/Logs/DiagnosticReports）
+mb purge --include-logs
+
+# 排除 Homebrew 下载缓存
+mb purge --no-homebrew
+```
+
+- **清理范围**：仅限 Chromium/Electron 缓存目录（`CacheStorage`、`Code Cache`、`GPUCache`、`GPUPersistentCache`、`DawnCache`、`blob_storage`）、Electron 更新文件（`Library/Caches/<App>/ShipIt`）和 Homebrew 下载缓存。
+- **不会清理**：SQLite 数据库、登录会话（`IndexedDB`、`Cookies`、`Local Storage`）和偏好设置文件。
+- **正在运行的应用**：默认跳过，可使用 `--include-running` 包括在内。
+- **目录结构**：只清空内容，保留上级目录及其所有权。
+
 ### 查看操作历史（`history`）
 
 每个会修改系统的命令都会向内置磁盘上的 `~/.local/state/macbay/history.jsonl`（遵循 `$XDG_STATE_HOME`）追加一条记录，因此即使外置驱动器未连接也能查看历史。成功与失败都会记录，`--dry-run` 除外。记录失败绝不会影响原操作——写入错误会被静默忽略——文件超过 5 MB 后会轮转为 `history.1.jsonl`。
@@ -764,7 +814,9 @@ mb status --json
 
 ## 参与贡献
 
-欢迎社区贡献！请参阅 [CONTRIBUTING.md](../CONTRIBUTING.md) 了解我们的行为准则、无需物理硬件的测试方案以及 Pull Request 提交规范。
+欢迎社区贡献！请参阅 [CONTRIBUTING.md](../CONTRIBUTING.md) 了解分支与提交规范、无需物理硬件的测试方案以及 Pull Request 提交规范。
+
+数据丢失或安全问题请按照[安全政策（英文）](../SECURITY.md)私下报告。
 
 ---
 
