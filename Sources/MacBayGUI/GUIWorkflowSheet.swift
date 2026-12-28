@@ -104,6 +104,7 @@ struct GUIWorkflowSheet: View {
         }
         .font(.callout)
         .padding(20).frame(width: 680, height: 680)
+        .background(GUISheetTerminationPolicy())
         .interactiveDismissDisabled(store.isExecutingAction || store.isFinalizingAction)
         .onExitCommand { store.dismissAction() }
         .onChange(of: store.actionPreview?.id) { _ in

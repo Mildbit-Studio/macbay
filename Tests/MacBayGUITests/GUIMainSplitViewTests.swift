@@ -46,6 +46,39 @@ final class GUIMainSplitViewTests: XCTestCase {
         XCTAssertEqual(store.showsSidebar, settledVisibility)
     }
 
+    /// While a sheet is open AppKit cancels quitting without asking the app delegate, which hides the
+    /// "operation is in progress" explanation. These sheets must let the delegate decide.
+    @MainActor
+    func testOperationAndSetupSheetsLetTheAppExplainWhyItCannotQuit() async throws {
+        let (_, store, window) = try await makeWindow()
+        defer { window.orderOut(nil); window.close() }
+        await store.previewUpdate(GUIUpdateRequest(action: .begin, appPath: "/Applications/Visual Studio Code.app"))
+        XCTAssertTrue(store.showsActionSheet)
+        let actionSheet = try await waitForSheet(on: window)
+        XCTAssertFalse(actionSheet.preventsApplicationTerminationWhenModal)
+        store.dismissAction()
+        try await waitForNoSheet(on: window)
+        store.requestSetup()
+        let setupSheet = try await waitForSheet(on: window)
+        XCTAssertFalse(setupSheet.preventsApplicationTerminationWhenModal)
+        store.dismissSetup()
+        try await waitForNoSheet(on: window)
+    }
+
+    @MainActor
+    private func waitForSheet(on window: NSWindow) async throws -> NSWindow {
+        for _ in 0..<50 where window.attachedSheet == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        return sheet
+    }
+
+    @MainActor
+    private func waitForNoSheet(on window: NSWindow) async throws {
+        for _ in 0..<50 where window.attachedSheet != nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        XCTAssertNil(window.attachedSheet)
+    }
+
     @MainActor
     private func makeWindow() async throws -> (GUIMainSplitViewController, GUIStore, NSWindow) {
         _ = NSApplication.shared

@@ -94,6 +94,7 @@ struct GUISetupView: View {
             }
         }
         .padding(20).frame(width: 640, height: 640)
+        .background(GUISheetTerminationPolicy())
         .interactiveDismissDisabled(store.isSavingSetup)
         .task { await store.checkSetup() }
         .onChange(of: store.selectedVolumePath) { _ in
