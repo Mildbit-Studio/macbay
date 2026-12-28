@@ -16,6 +16,9 @@
 
 MacBay is a macOS storage manager for Apple Silicon Macs, with a native SwiftUI app as its primary interface. Review storage, update managed apps, and recover supported interrupted operations from the GUI. The shared engine also powers the CLI and TUI to externalize applications, Xcode data, and developer caches while preserving their original paths.
 
+> [!NOTE]
+> This page describes the unreleased 1.10.0 on `develop`. Homebrew installs **1.8.0**, which does not include the macOS app or `mb backups`. See the [1.8.0 documentation](https://github.com/Mildbit-Studio/macbay/blob/v1.8.0/README.md) or run `mb --help` for the commands in your version.
+
 [![CI](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg?logo=apple)](https://www.apple.com/macos/)
@@ -913,7 +916,9 @@ On errors, MacBay outputs a structured error envelope to `stderr` and exits with
 
 ## Contributing
 
-Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for details on our code of conduct, hardware-free testing setup, and submission process.
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for the branch and commit conventions, hardware-free testing setup, and submission process.
+
+Report data-loss or security problems privately, as described in the [security policy](SECURITY.md).
 
 ---
 

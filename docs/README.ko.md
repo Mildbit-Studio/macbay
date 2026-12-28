@@ -16,6 +16,9 @@
 
 MacBay는 Apple Silicon Mac을 위해 설계된 개발자 중심의 스토리지 외장화 도구입니다. 대용량 애플리케이션, Xcode DeviceSupport 데이터, 개발자 캐시를 외장 APFS 드라이브로 안전하게 이전하면서도 터미널 CLI, LaunchAgent, macOS Dock에서 사용할 수 있도록 기존 경로를 투명하게 유지합니다.
 
+> [!NOTE]
+> 이 문서는 `develop` 브랜치의 미출시 버전 1.10.0을 설명합니다. Homebrew로 설치되는 버전은 **1.8.0**이며, macOS 앱과 `mb backups`는 포함되어 있지 않습니다. [1.8.0 문서](https://github.com/Mildbit-Studio/macbay/blob/v1.8.0/docs/README.ko.md)를 보거나 `mb --help`로 설치된 버전의 명령을 확인하세요.
+
 [![CI](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg?logo=apple)](https://www.apple.com/macos/)
@@ -25,6 +28,7 @@ MacBay는 Apple Silicon Mac을 위해 설계된 개발자 중심의 스토리지
 
 ## 주요 기능
 
+- **네이티브 macOS 앱 (개발 미리보기)**: 앱 이동·복원, 캐시 정리, Xcode 저장 공간 관리, 진단, 작업 이력을 영어 인터페이스로 제공합니다. 업데이트 센터는 외장 앱의 업데이트 과정을 안내하고, 복구 센터는 중단된 작업을 모아 보여줍니다. 변경 작업은 미리보기와 별도 확인을 거칩니다.
 - **대화형 TUI 모드 (`mb` / `mb tui`)**: 터미널에서 `mb`만 입력하여 키보드로 조작하는 터미널 UI를 엽니다. 저장 공간 조회, 앱 후보 탐색(Safe/Review/Blocked 상태), dry-run 미리보기 및 안전한 앱 이동·복원, 진단 결과 및 문제별 권장 조치를 탐색할 수 있습니다.
 - **애플리케이션 이전 (`dock` / `undock` / `adopt`)**: 대용량 앱을 외장 스토리지로 마이그레이션하거나, 내장 복원 없이 기존 외장 앱을 MacBay 표준 구조로 수용합니다. Dock 아이콘과 LaunchServices 등록 정보가 자동으로 갱신됩니다.
 - **복구 백업 관리 (`backups`)**: `repair --action redock`이 만든 백업을 저장된 버전·날짜·논리 크기와 함께 조회하고, 더 이상 필요 없는 참조되지 않은 백업만 삭제합니다. 작업/복구 저널이 참조하거나 메타데이터를 검증할 수 없는 백업은 보호됩니다.
@@ -48,6 +52,19 @@ MacBay는 Apple Silicon Mac을 위해 설계된 개발자 중심의 스토리지
 ---
 
 ## 설치 방법
+
+### macOS 앱: 개발 미리보기
+
+아직 공개 배포된 앱은 없습니다. 소스에서 직접 빌드할 수 있습니다:
+
+```sh
+git clone https://github.com/Mildbit-Studio/macbay.git
+cd macbay
+bash scripts/build-app.sh --dmg
+open .build/gui/MacBay.app
+```
+
+이렇게 만든 앱은 공증되지 않은 개발용 빌드입니다. 실제 앱을 읽거나 변경하지 않고 둘러보려면 `bash scripts/run-app.sh --demo`를 실행하세요. 자세한 내용은 [GUI 문서(영어)](gui-poc.md)에 있습니다.
 
 ### 방법 1: Homebrew (권장)
 
@@ -112,7 +129,7 @@ sudo ln -sf /usr/local/bin/mb /usr/local/bin/macbay
 
 ```sh
 mb --version
-# 출력: 1.2.1
+# 출력: 1.10.0
 ```
 
 ---
@@ -856,7 +873,9 @@ mb status --json
 
 ## 기여하기
 
-기여는 언제나 환영합니다! 행동 강령, 하드웨어 독립적인 테스트 환경 구축, 기여 절차에 대한 자세한 내용은 [CONTRIBUTING.md](../CONTRIBUTING.md)를 참조해 주세요.
+기여는 언제나 환영합니다! 브랜치·커밋 규칙, 하드웨어 독립적인 테스트 환경 구축, 기여 절차에 대한 자세한 내용은 [CONTRIBUTING.md](../CONTRIBUTING.md)를 참조해 주세요.
+
+데이터 손실이나 보안 문제는 [보안 정책(영어)](../SECURITY.md)에 따라 비공개로 신고해 주세요.
 
 ---
 

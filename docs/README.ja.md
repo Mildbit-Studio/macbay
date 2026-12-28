@@ -16,6 +16,9 @@
 
 MacBayは、Apple Silicon Mac向けに設計された開発者ファーストなストレージ外部化ツールです。大容量アプリケーション、Xcode DeviceSupportデータ、各種開発者キャッシュを外部APFSドライブへ安全に移行しながら、ターミナルCLI、LaunchAgent、macOS Dock向けに元のパスを透過的に維持します。
 
+> [!NOTE]
+> このページは `develop` ブランチの未リリース版 1.10.0 を説明しています。Homebrew でインストールされるのは **1.8.0** で、macOS アプリと `mb backups` は含まれません。[1.8.0 のドキュメント](https://github.com/Mildbit-Studio/macbay/blob/v1.8.0/docs/README.ja.md)を参照するか、`mb --help` でお使いのバージョンのコマンドを確認してください。
+
 [![CI](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mildbit-Studio/macbay/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 [![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black.svg?logo=apple)](https://www.apple.com/macos/)
@@ -25,9 +28,11 @@ MacBayは、Apple Silicon Mac向けに設計された開発者ファーストな
 
 ## 主な機能
 
+- **ネイティブ macOS アプリ（開発プレビュー）**: アプリの移動・復元、キャッシュ削除、Xcode ストレージ管理、診断、操作履歴を英語の画面で利用できます。アップデートセンターは外部化したアプリの更新手順を案内し、リカバリーセンターは中断された操作をまとめて表示します。変更前には必ずプレビューと確認があります。
 - **インタラクティブTUIモード（`mb` / `mb tui`）**: ターミナルで `mb` を入力するだけでキーボード操作のTUIを開きます。ストレージ容量の確認、アプリ候補の探索（Safe/Review/Blockedバッジ）、安全なdry-runプレビューと移動・復元、診断結果と問題別推奨アクションの確認が行えます。
 - **アプリケーションの外部化（`dock` / `undock` / `adopt`）**: 大容量アプリを外部ストレージへ移行・内蔵ディスクへ復元、または内蔵復元を経ることなく既存の外部アプリをMacBay標準構造へ取り込みます。DockアイコンやLaunchServicesの登録も自動的に更新されます。
 - **修復バックアップの管理（`backups`）**: `repair --action redock` が作成したバックアップを、保存されたバージョン・日付・論理サイズとともに一覧表示し、不要になった未参照のバックアップだけを削除します。操作／復旧ジャーナルから参照されているバックアップや、メタデータを検証できないバックアップは保護されます。
+- **アプリケーションキャッシュの削除（`purge` / `pu`）**: 再生成可能な Chromium/Electron キャッシュ、ShipIt アップデートファイル、Homebrew ダウンロードを削除し、内蔵 SSD の空き容量を増やします。アカウント、データベース、設定には触れません。
 - **安全性判定エンジン（`AppInspector`）**: アプリケーションバンドルを自動検査し、仮想化エンタイトルメント、カーネル／システム拡張機能、ハードコードされた自己移動シグナルを検出します。
 - **Xcode DeviceSupportの管理（`xcode`）**: Xcodeの正常な動作を維持したまま、肥大化しやすいiOS DeviceSupportシンボルを外部ストレージへオフロードします。既存のレガシーリンクを保持し、利用不可となったシミュレータのクリーンアップも行います。
 - **任意ディレクトリの外部化（`move` / `unmove`）**: ゲームライブラリ、VMディスク、データセット、メディアフォルダなど、あらゆるディレクトリを `<Volume>/MacBay/Data/` へ移動し、アプリと同じマニフェスト追跡シンボリックリンクモデルで管理します。
@@ -47,6 +52,19 @@ MacBayは、Apple Silicon Mac向けに設計された開発者ファーストな
 ---
 
 ## インストール方法
+
+### macOS アプリ: 開発プレビュー
+
+公開配布版のアプリはまだありません。ソースからビルドできます:
+
+```sh
+git clone https://github.com/Mildbit-Studio/macbay.git
+cd macbay
+bash scripts/build-app.sh --dmg
+open .build/gui/MacBay.app
+```
+
+このアプリは公証されていない開発用ビルドです。実際のアプリを読み取ったり変更したりせずに試すには、`bash scripts/run-app.sh --demo` を実行してください。詳細は [GUI ドキュメント（英語）](gui-poc.md)を参照してください。
 
 ### 方法1: Homebrew（推奨）
 
@@ -111,7 +129,7 @@ sudo ln -sf /usr/local/bin/mb /usr/local/bin/macbay
 
 ```sh
 mb --version
-# 出力例: 1.2.1
+# 出力例: 1.10.0
 ```
 
 ---
@@ -665,6 +683,38 @@ mb teardown --volume /Volumes/ExternalSSD
 > [!IMPORTANT]
 > `teardown` はデータを内蔵ディスクへコピーバックします。内蔵容量が不足する項目はエラーで停止するため、まず `mb teardown --dry-run` で内容を確認してください。
 
+### アプリケーションキャッシュの削除（`purge`）
+
+内蔵 SSD にある再生成可能なキャッシュを検査し、削除します:
+
+```sh
+# 削除できるキャッシュと回収見込み容量をプレビュー
+mb purge --dry-run
+
+# 確認後に削除
+mb purge
+
+# 確認なしで実行
+mb purge --yes
+
+# 特定のアプリだけを対象にする
+mb purge --app Slack
+
+# 実行中のアプリのキャッシュも含める
+mb purge --include-running
+
+# 診断レポートとログも含める（~/Library/Logs/DiagnosticReports）
+mb purge --include-logs
+
+# Homebrew のダウンロードキャッシュを除外
+mb purge --no-homebrew
+```
+
+- **対象**: Chromium/Electron のキャッシュフォルダ（`CacheStorage`、`Code Cache`、`GPUCache`、`GPUPersistentCache`、`DawnCache`、`blob_storage`）、Electron のアップデートファイル（`Library/Caches/<App>/ShipIt`）、Homebrew のダウンロードキャッシュのみです。
+- **対象外**: SQLite データベース、ログインセッション（`IndexedDB`、`Cookies`、`Local Storage`）、設定ファイルは削除しません。
+- **実行中のアプリ**: 既定ではスキップします。含めるには `--include-running` を指定します。
+- **フォルダ構造**: 中身だけを削除し、親フォルダと所有権は維持します。
+
 ### 操作履歴の確認（`history`）
 
 すべての変更コマンドは、内蔵ディスク上の `~/.local/state/macbay/history.jsonl`（`$XDG_STATE_HOME` 尊重）に1行ずつ追記されるため、外部ドライブを取り外した状態でも履歴を確認できます。成功・失敗の両方が記録され、`--dry-run` は記録されません。記録処理は本来の操作を決して失敗させず、ファイルが 5MB を超えると `history.1.jsonl` へローテーションされます。
@@ -764,7 +814,9 @@ mb status --json
 
 ## コントリビューション
 
-コントリビューションを心より歓迎します！ 行動規範、ハードウェア不要のテスト環境構築、プルリクエストの提出手順についての詳細は [CONTRIBUTING.md](../CONTRIBUTING.md) をご覧ください。
+コントリビューションを心より歓迎します！ ブランチとコミットの規則、ハードウェア不要のテスト環境構築、プルリクエストの提出手順についての詳細は [CONTRIBUTING.md](../CONTRIBUTING.md) をご覧ください。
+
+データ損失やセキュリティの問題は、[セキュリティポリシー（英語）](../SECURITY.md)に従って非公開で報告してください。
 
 ---
 

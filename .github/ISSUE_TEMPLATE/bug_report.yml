@@ -1,0 +1,68 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If MacBay deleted or overwrote data unexpectedly, [report it privately](https://github.com/Mildbit-Studio/macbay/security/advisories/new) instead.
+        Remove user names, volume names, and private paths from anything you paste.
+  - type: input
+    id: version
+    attributes:
+      label: MacBay version
+      description: Output of `mb --version`
+      placeholder: 1.8.0
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Where did it happen?
+      options:
+        - CLI
+        - TUI
+        - macOS app
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install MacBay?
+      options:
+        - Homebrew
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Mac and macOS version
+      placeholder: M2 MacBook Air, macOS 15.6
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include the exact command or the screens you used.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Error text and, for storage problems, the output of `mb doctor`. It is read-only without `--fix`.
+      render: text
+  - type: input
+    id: drive
+    attributes:
+      label: External drive
+      description: Type and connection, if a drive is involved
+      placeholder: 1 TB USB-C SSD, APFS

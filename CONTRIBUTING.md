@@ -110,7 +110,7 @@ source, so the tag is what users install.
 
 ```sh
 git checkout -b release/1.2.0 develop
-# bump the version in Sources/macbay/main.swift, update docs, commit
+# bump the version in Sources/MacBayKit/MacBayVersion.swift, update docs, commit
 ```
 
 Open a pull request from `release/1.2.0` into `main`. Once it merges, tag the merge
@@ -173,6 +173,12 @@ MacBay strictly follows the [Conventional Commits 1.0.0](https://www.conventiona
 3. **No trailing period**: Do not end the subject line with a period.
 4. **Lowercase**: Start the subject with a lowercase letter.
 5. **Breaking changes**: Indicate breaking changes by appending a `!` before the colon (e.g. `feat!: drop macOS 13 support`) or including `BREAKING CHANGE:` in the footer.
+
+---
+
+## Reporting Problems
+
+Use the [issue forms](https://github.com/Mildbit-Studio/macbay/issues/new/choose) for bugs and feature requests. Report data loss and vulnerabilities privately, as described in the [security policy](SECURITY.md).
 
 ---
 
