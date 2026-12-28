@@ -219,6 +219,8 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           brew tap thingk0/tap "$GITHUB_WORKSPACE/tap"
+          # Homebrew 6 and later refuse to load formulae from other taps until they are trusted.
+          brew trust --formula thingk0/tap/macbay
           brew audit --strict thingk0/tap/macbay
           brew install --build-from-source thingk0/tap/macbay
           brew test thingk0/tap/macbay

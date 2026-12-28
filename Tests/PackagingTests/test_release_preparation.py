@@ -97,6 +97,12 @@ class ReleasePreparationTests(unittest.TestCase):
         self.assertIn("Missing notarization setting", result.stderr)
         self.assertNotIn("Building", result.stdout)
 
+    def test_tap_formula_is_trusted_before_homebrew_loads_it(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        steps = [workflow.index(command + " thingk0/tap") for command in (
+            "brew tap", "brew trust --formula", "brew audit --strict", "brew install --build-from-source", "brew test")]
+        self.assertEqual(steps, sorted(steps))
+
     def test_version_reader_rejects_non_release_values(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
