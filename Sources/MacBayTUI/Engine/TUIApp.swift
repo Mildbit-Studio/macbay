@@ -45,7 +45,21 @@ public final class TUIApp: @unchecked Sendable {
         }
     }
 
-    public private(set) var state: TUIState
+    /// Every access takes `lock`, so callers on other threads never see a half-written state.
+    /// `lock` is recursive, so this is safe to use while already holding it.
+    public private(set) var state: TUIState {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedState
+        }
+        _modify {
+            lock.lock()
+            defer { lock.unlock() }
+            yield &storedState
+        }
+    }
+    private var storedState: TUIState
     public let service: TUIServiceProtocol
     private let controller: TerminalController?
     private let renderer: TerminalRenderer
@@ -64,14 +78,27 @@ public final class TUIApp: @unchecked Sendable {
     private var requestsInFlight: Set<DataRequest> = []
     private var queuedRequests: [(request: DataRequest, message: String?, work: () -> Void)] = []
 
-    public private(set) var shouldExit = false
+    /// Set by worker queues when a deferred quit completes and polled by the run loop.
+    public private(set) var shouldExit: Bool {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return storedShouldExit
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            storedShouldExit = newValue
+        }
+    }
+    private var storedShouldExit = false
     private var needsRedraw = true
 
     public init(
         service: TUIServiceProtocol = DefaultTUIService(),
         controller: TerminalController? = nil
     ) {
-        self.state = TUIState()
+        self.storedState = TUIState()
         self.service = service
         self.controller = controller
         self.renderer = TerminalRenderer()

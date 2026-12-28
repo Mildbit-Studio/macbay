@@ -2,61 +2,84 @@ import Foundation
 import MacBayKit
 @testable import MacBayTUI
 
+/// Guards one fake value that a test and the TUI worker queues use from different threads.
+/// A class, so that reaching the lock never touches unguarded storage.
+@propertyWrapper
+public final class Locked<Value> {
+    private let lock = NSLock()
+    private var value: Value
+
+    public init(wrappedValue: Value) { value = wrappedValue }
+
+    public var wrappedValue: Value {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+        _modify {
+            lock.lock()
+            defer { lock.unlock() }
+            yield &value
+        }
+    }
+}
+
 public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
-    public var statusToReturn: StatusReport
-    public var scanToReturn: ScanReport
-    public var doctorToReturn: DoctorReport
-    public var eligibleVolumesToReturn: [StorageVolume]
-    public var defaultVolumeToReturn: DefaultVolume?
+    @Locked public var statusToReturn: StatusReport
+    @Locked public var scanToReturn: ScanReport
+    @Locked public var doctorToReturn: DoctorReport
+    @Locked public var eligibleVolumesToReturn: [StorageVolume]
+    @Locked public var defaultVolumeToReturn: DefaultVolume?
 
-    public var statusCalls = 0
-    public var scanCalls = 0
-    public var doctorCalls = 0
-    public var dockCalls: [(appName: String, volumePath: String?, dryRun: Bool, force: Bool)] = []
-    public var undockCalls: [(appName: String, volumePath: String?, dryRun: Bool)] = []
-    public var moveCalls: [(path: String, volumePath: String?, dryRun: Bool)] = []
-    public var exploreCalls: [String] = []
-    public var exploreReportToReturn: ExplorerScanReport?
-    public var exploreMovePreviewToReturn: MigrationResult?
-    public var adoptPlanCalls: [(appName: String, volumePath: String)] = []
-    public var adoptExecuteCalls: [(appName: String, force: Bool)] = []
+    @Locked public var statusCalls = 0
+    @Locked public var scanCalls = 0
+    @Locked public var doctorCalls = 0
+    @Locked public var dockCalls: [(appName: String, volumePath: String?, dryRun: Bool, force: Bool)] = []
+    @Locked public var undockCalls: [(appName: String, volumePath: String?, dryRun: Bool)] = []
+    @Locked public var moveCalls: [(path: String, volumePath: String?, dryRun: Bool)] = []
+    @Locked public var exploreCalls: [String] = []
+    @Locked public var exploreReportToReturn: ExplorerScanReport?
+    @Locked public var exploreMovePreviewToReturn: MigrationResult?
+    @Locked public var adoptPlanCalls: [(appName: String, volumePath: String)] = []
+    @Locked public var adoptExecuteCalls: [(appName: String, force: Bool)] = []
 
-    public var shouldThrowStatus: Error?
-    public var shouldThrowScan: Error?
-    public var shouldThrowDoctor: Error?
-    public var shouldThrowDock: Error?
-    public var shouldThrowUndock: Error?
-    public var shouldThrowDockOnMutate: Error?
-    public var shouldThrowUndockOnMutate: Error?
-    public var shouldThrowPlanAdopt: Error?
-    public var shouldThrowExecuteAdopt: Error?
+    @Locked public var shouldThrowStatus: Error?
+    @Locked public var shouldThrowScan: Error?
+    @Locked public var shouldThrowDoctor: Error?
+    @Locked public var shouldThrowDock: Error?
+    @Locked public var shouldThrowUndock: Error?
+    @Locked public var shouldThrowDockOnMutate: Error?
+    @Locked public var shouldThrowUndockOnMutate: Error?
+    @Locked public var shouldThrowPlanAdopt: Error?
+    @Locked public var shouldThrowExecuteAdopt: Error?
 
-    public var adoptPlanToReturn: AdoptPlan?
-    public var adoptResultToReturn: AdoptExecutionResult?
+    @Locked public var adoptPlanToReturn: AdoptPlan?
+    @Locked public var adoptResultToReturn: AdoptExecutionResult?
 
     /// Per-app failures and drift used by batch tests. `*ErrorsByApp` fail dry runs and real runs.
-    var dockErrorsByApp: [String: Error] = [:]
-    var dockMutateErrorsByApp: [String: Error] = [:]
-    var undockErrorsByApp: [String: Error] = [:]
-    var undockMutateErrorsByApp: [String: Error] = [:]
-    var destinationOverrides: [String: String] = [:]
-    var compatibilityByApp: [String: CompatibilityAssessment] = [:]
-    var availableBytesByPath: [String: UInt64] = [:]
+    @Locked var dockErrorsByApp: [String: Error] = [:]
+    @Locked var dockMutateErrorsByApp: [String: Error] = [:]
+    @Locked var undockErrorsByApp: [String: Error] = [:]
+    @Locked var undockMutateErrorsByApp: [String: Error] = [:]
+    @Locked var destinationOverrides: [String: String] = [:]
+    @Locked var compatibilityByApp: [String: CompatibilityAssessment] = [:]
+    @Locked var availableBytesByPath: [String: UInt64] = [:]
 
     public func availableBytes(atPath path: String) -> UInt64? {
         availableBytesByPath[path]
     }
 
     /// Mount points the fake reports for `volumePath(containing:)`; the longest match wins.
-    public var mountedVolumePaths: [String] = []
+    @Locked public var mountedVolumePaths: [String] = []
 
     /// Simulates slow storage/service calls so tests can observe in-flight request handling.
-    public var artificialDelay: TimeInterval = 0
-    var historyEntries: [HistoryEntry] = []
-    var undoDryRunError: Error?
-    var undoExecutionError: Error?
-    var undoCalls: [(plan: UndoPlan, dryRun: Bool)] = []
-    var onUndoExecution: (() -> Void)?
+    @Locked public var artificialDelay: TimeInterval = 0
+    @Locked var historyEntries: [HistoryEntry] = []
+    @Locked var undoDryRunError: Error?
+    @Locked var undoExecutionError: Error?
+    @Locked var undoCalls: [(plan: UndoPlan, dryRun: Bool)] = []
+    @Locked var onUndoExecution: (() -> Void)?
 
     public func history(limit: Int?) -> [HistoryEntry] {
         historyCalls += 1
@@ -84,14 +107,14 @@ public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
         return UndoReport(entry: plan.entry, command: plan.command, result: result, dryRun: dryRun)
     }
 
-    var xcodeRunning = false
-    var xcodeEnvironmentError: Error?
-    var xcodePlanError: Error?
-    var xcodeExecutionError: Error?
-    var xcodePlans: [(String, XcodeDoctorOptions)] = []
-    var xcodeExecutions: [XcodeStoragePlan] = []
-    var xcodeReport = XcodeDoctorReport(simulatorCleanup: CommandResultSummary(command: "delete unavailable simulators", succeeded: true, output: "Done"))
-    var xcodePlanReport = XcodeDoctorReport(simulatorCleanup: CommandResultSummary(command: "delete unavailable simulators", succeeded: true, output: "Dry run"))
+    @Locked var xcodeRunning = false
+    @Locked var xcodeEnvironmentError: Error?
+    @Locked var xcodePlanError: Error?
+    @Locked var xcodeExecutionError: Error?
+    @Locked var xcodePlans: [(String, XcodeDoctorOptions)] = []
+    @Locked var xcodeExecutions: [XcodeStoragePlan] = []
+    @Locked var xcodeReport = XcodeDoctorReport(simulatorCleanup: CommandResultSummary(command: "delete unavailable simulators", succeeded: true, output: "Done"))
+    @Locked var xcodePlanReport = XcodeDoctorReport(simulatorCleanup: CommandResultSummary(command: "delete unavailable simulators", succeeded: true, output: "Dry run"))
 
     public func isXcodeRunning() throws -> Bool {
         simulateWorkload()
@@ -117,12 +140,12 @@ public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
         if let xcodeExecutionError { throw xcodeExecutionError }
         return xcodeReport
     }
-    var purgeItemsToReturn: [PurgeItem] = []
-    var purgeReportToReturn: PurgeReport?
-    var purgeScanError: Error?
-    var purgeExecutionError: Error?
-    var purgeScanCalls = 0
-    var purgeExecutions: [[PurgeItem]] = []
+    @Locked var purgeItemsToReturn: [PurgeItem] = []
+    @Locked var purgeReportToReturn: PurgeReport?
+    @Locked var purgeScanError: Error?
+    @Locked var purgeExecutionError: Error?
+    @Locked var purgeScanCalls = 0
+    @Locked var purgeExecutions: [[PurgeItem]] = []
 
     public func scanPurge() throws -> [PurgeItem] {
         purgeScanCalls += 1
@@ -178,19 +201,19 @@ public final class FakeTUIService: @unchecked Sendable, TUIServiceProtocol {
         self.defaultVolumeToReturn = defaultVolume
     }
 
-    var repairComparison: RepairComparison?
-    var repairPlan: RepairPlan?
-    var rollbackRecord: RepairJournalRecord?
-    var repairError: Error?
-    var repairExecutions: [(RepairPlan, Bool)] = []
-    var rollbackExecutions = 0
-    var previewRollbackCalls = 0
-    var previewRollbackError: Error?
-    var rollbackExecutionError: Error?
-    var recoverySnapshotToReturn: RecoverySnapshot?
-    var recoverySnapshotCalls = 0
-    var shouldThrowRecoverySnapshot: Error?
-    var historyCalls = 0
+    @Locked var repairComparison: RepairComparison?
+    @Locked var repairPlan: RepairPlan?
+    @Locked var rollbackRecord: RepairJournalRecord?
+    @Locked var repairError: Error?
+    @Locked var repairExecutions: [(RepairPlan, Bool)] = []
+    @Locked var rollbackExecutions = 0
+    @Locked var previewRollbackCalls = 0
+    @Locked var previewRollbackError: Error?
+    @Locked var rollbackExecutionError: Error?
+    @Locked var recoverySnapshotToReturn: RecoverySnapshot?
+    @Locked var recoverySnapshotCalls = 0
+    @Locked var shouldThrowRecoverySnapshot: Error?
+    @Locked var historyCalls = 0
 
     public func compareRepair(finding: DoctorFinding) throws -> RepairComparison {
         simulateWorkload()

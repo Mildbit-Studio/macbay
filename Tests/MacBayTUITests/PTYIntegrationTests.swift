@@ -23,7 +23,7 @@ final class PTYIntegrationTests: XCTestCase {
         let masterFD: Int32
         private let lock = NSLock()
         private var outputData = Data()
-        private var isDraining = true
+        @Locked private var isDraining = true
         private var drainThread: Thread?
 
         init(process: Process, masterFD: Int32) {
