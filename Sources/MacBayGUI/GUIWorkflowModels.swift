@@ -27,6 +27,8 @@ public struct GUIActionPreview: Identifiable, Sendable {
     public let canExecute: Bool
     public let blockedReason: String?
     public let requiresXcodeRemovalConfirmation: Bool
+    /// What the person confirms, when it can be said more exactly than the general wording.
+    public let reviewStatement: String?
     public var requiresVendorFinished: Bool { kind == .update(.finish) }
     public var requiresCacheRemovalConfirmation: Bool { kind == .cleanup }
     public func accepts(_ confirmation: GUIActionConfirmation) -> Bool {
@@ -38,11 +40,13 @@ public struct GUIActionPreview: Identifiable, Sendable {
     }
     public init(id: UUID = UUID(), kind: GUIActionKind, detail: GUIPreview, confirmTitle: String,
                 requiresRiskAcknowledgment: Bool = false, canExecute: Bool = true,
-                requiresXcodeRemovalConfirmation: Bool = false, blockedReason: String? = nil) {
+                requiresXcodeRemovalConfirmation: Bool = false, blockedReason: String? = nil,
+                reviewStatement: String? = nil) {
         self.id = id; self.kind = kind; self.detail = detail; self.confirmTitle = confirmTitle
         self.requiresRiskAcknowledgment = requiresRiskAcknowledgment; self.canExecute = canExecute
         self.requiresXcodeRemovalConfirmation = requiresXcodeRemovalConfirmation
         self.blockedReason = blockedReason
+        self.reviewStatement = reviewStatement
     }
 }
 
@@ -68,9 +72,12 @@ public struct GUIActionResult: Sendable {
     public let messages: [String]
     public let paths: [String]
     public let canOpenRecovery: Bool
-    public init(succeeded: Bool, title: String, messages: [String], paths: [String] = [], canOpenRecovery: Bool = false) {
+    public let technicalMessages: [String]
+    public init(succeeded: Bool, title: String, messages: [String], paths: [String] = [], canOpenRecovery: Bool = false,
+                technicalMessages: [String] = []) {
         self.succeeded = succeeded; self.title = title; self.messages = messages
         self.paths = paths; self.canOpenRecovery = canOpenRecovery
+        self.technicalMessages = technicalMessages
     }
 }
 

@@ -137,19 +137,27 @@ public actor LiveGUIService: GUIServiceProtocol {
         }
         let plan = try service.planAppUpdate(action: request.action, appPath: request.appPath)
         let report = plan.report
+        let name = (report.record.appName as NSString).deletingPathExtension
         let titles: (String, String)
         switch request.action {
-        case .begin: titles = ("Prepare App for Update", "Restore App Locally")
-        case .finish: titles = ("Finish App Update", "Return to Original Drive")
-        case .managedKiro: titles = ("Managed Kiro CLI Update", "Run Managed Update")
+        case .begin: titles = ("Get \(name) ready to update?", "Move to This Mac")
+        case .finish: titles = ("Return \(name) to \(report.record.volumeName)?", "Return to Drive")
+        case .managedKiro: titles = ("Update \(name)?", "Update Now")
+        }
+        let subtitle: String
+        switch request.action {
+        case .begin: subtitle = "MacBay moves it to this Mac so its own updater can run."
+        case .finish: subtitle = "Do this after you update and quit \(name)."
+        case .managedKiro: subtitle = "MacBay moves it to this Mac, updates it, then returns it to its drive."
         }
         var rows = [
-            GUIInfoRow("Application", report.record.appName),
-            GUIInfoRow("Bundle identifier", report.record.bundleIdentifier),
             GUIInfoRow("Current version", report.currentVersion ?? "Unknown"),
+            GUIInfoRow("Drive", report.record.volumeName)
+        ]
+        var technical = [
+            GUIInfoRow("Bundle identifier", report.record.bundleIdentifier),
             GUIInfoRow("Current build", report.currentBuild ?? "Unknown"),
-            GUIInfoRow("Original drive", report.record.volumeName),
-            GUIInfoRow("Volume UUID", report.record.volumeUUID)
+            GUIInfoRow("Drive UUID", report.record.volumeUUID)
         ]
         var sufficient = true
         if let migration = report.migration {
@@ -159,23 +167,25 @@ public actor LiveGUIService: GUIServiceProtocol {
                 internalFreedBytes: request.action == .finish ? migration.sizeBytes : nil)
             sufficient = estimate.isSufficient
             rows += [
-                GUIInfoRow("Source", migration.sourcePath), GUIInfoRow("Destination", migration.destinationPath),
-                GUIInfoRow("Copy size", GUIFormat.bytes(migration.sizeBytes)),
-                GUIInfoRow("Destination free", GUIFormat.bytes(estimate.destinationAvailableBytes)),
-                GUIInfoRow("Signature", "Verified by the shared migration engine")
+                GUIInfoRow("App size", GUIFormat.bytes(migration.sizeBytes)),
+                GUIInfoRow("Free space there", GUIFormat.bytes(estimate.destinationAvailableBytes))
             ]
+            technical += [GUIInfoRow("Current location", migration.sourcePath), GUIInfoRow("New location", migration.destinationPath),
+                          GUIInfoRow("Signature", "Verified")]
             if let after = estimate.destinationFreeAfterCopyBytes {
-                rows.append(GUIInfoRow("Estimated free after copy", after >= 0 ? GUIFormat.bytes(UInt64(after)) : "Insufficient space"))
+                rows.append(GUIInfoRow("Free space there after", after >= 0 ? GUIFormat.bytes(UInt64(after)) : "Insufficient space"))
             }
-            if estimate.shortfallBytes > 0 { rows.append(GUIInfoRow("Space shortfall", GUIFormat.bytes(estimate.shortfallBytes))) }
+            if estimate.shortfallBytes > 0 { rows.append(GUIInfoRow("More space needed", GUIFormat.bytes(estimate.shortfallBytes))) }
         } else {
-            rows += [GUIInfoRow("Local app path", report.record.sourcePath),
+            technical += [GUIInfoRow("Local app path", report.record.sourcePath),
                      GUIInfoRow("External app path", report.record.externalPath)]
         }
         let preview = GUIActionPreview(kind: .update(request.action),
-            detail: GUIPreview(title: titles.0, subtitle: "Review the exact app and original drive before changing files.",
-                rows: rows, messages: report.messages + (report.migration?.messages ?? []),
-                needsReview: plan.requiresForce || !sufficient),
+            detail: GUIPreview(title: titles.0, subtitle: subtitle,
+                rows: rows, messages: report.messages, needsReview: plan.requiresForce || !sufficient,
+                warnings: GUIMoveWorkflow.warnings(requiresRisk: plan.requiresForce, reasons: report.migration?.compatibility?.reasons ?? []),
+                technicalRows: technical,
+                technicalMessages: (report.migration?.messages ?? []).filter { !$0.hasPrefix("Dry run:") }),
             confirmTitle: titles.1, requiresRiskAcknowledgment: plan.requiresForce, canExecute: sufficient)
         pending = (preview, .update(plan))
         return preview
@@ -206,9 +216,9 @@ public actor LiveGUIService: GUIServiceProtocol {
         case .migration(let plan):
             let result = try service.executeApplicationMigration(plan: plan, acknowledgeRisks: confirmation.acknowledgesRisks,
                 progress: { progress(GUIActionProgress($0)) })
-            return GUIActionResult(succeeded: true,
-                title: plan.action == .move ? "Application moved" : "Application restored",
-                messages: result.messages, paths: [plan.appPath, result.destinationPath])
+            return GUIMoveWorkflow.result(action: plan.action,
+                name: (result.name as NSString).deletingPathExtension, driveName: Self.driveName(plan.volumePath),
+                messages: result.messages, reviewed: plan.report.messages, paths: [plan.appPath])
         case .xcode(let plan):
             let report = try service.executeXcode(plan: plan, progress: { event in
                 switch event {
@@ -239,6 +249,11 @@ public actor LiveGUIService: GUIServiceProtocol {
         if setupPlan?.id == id { setupPlan = nil }
     }
 
+    private static func driveName(_ path: String) -> String {
+        let url = URL(fileURLWithPath: path)
+        return (try? url.resourceValues(forKeys: [.volumeNameKey]))?.volumeName ?? url.lastPathComponent
+    }
+
     public func previewApplication(_ app: GUIApplication, volumePath: String?) throws -> GUIActionPreview {
         pending = nil
         guard app.canPreview else {
@@ -250,21 +265,11 @@ public actor LiveGUIService: GUIServiceProtocol {
         let estimate = SpaceEstimator().estimate(copyBytes: result.sizeBytes,
             destinationVolume: URL(fileURLWithPath: app.isRestore ? "/" : plan.volumePath),
             internalFreedBytes: app.isRestore ? nil : result.sizeBytes)
-        var rows = [GUIInfoRow("Application", app.displayName), GUIInfoRow("Source", result.sourcePath),
-                    GUIInfoRow("Destination", result.destinationPath), GUIInfoRow("Drive UUID", plan.volumeUUID),
-                    GUIInfoRow("Copy size", GUIFormat.bytes(result.sizeBytes)),
-                    GUIInfoRow("Destination free", GUIFormat.bytes(estimate.destinationAvailableBytes)),
-                    GUIInfoRow("Signature", "Verified by the shared migration engine")]
-        if let after = estimate.destinationFreeAfterCopyBytes {
-            rows.append(GUIInfoRow("Estimated free after copy", after >= 0 ? GUIFormat.bytes(UInt64(after)) : "Insufficient space"))
-        }
-        if estimate.shortfallBytes > 0 { rows.append(GUIInfoRow("Space shortfall", GUIFormat.bytes(estimate.shortfallBytes))) }
-        let preview = GUIActionPreview(kind: .migration(action),
-            detail: GUIPreview(title: app.isRestore ? "Restore Application" : "Move Application",
-                subtitle: "Review the application and drive before changing files.", rows: rows, messages: result.messages,
-                needsReview: plan.requiresForce || !estimate.isSufficient),
-            confirmTitle: app.isRestore ? "Restore Application" : "Move Application",
-            requiresRiskAcknowledgment: plan.requiresForce, canExecute: estimate.isSufficient)
+        let preview = GUIMoveWorkflow.preview(app: app, driveName: Self.driveName(plan.volumePath), report: result,
+            space: .init(available: estimate.destinationAvailableBytes, freeAfterCopy: estimate.destinationFreeAfterCopyBytes,
+                         shortfall: estimate.shortfallBytes, isSufficient: estimate.isSufficient),
+            requiresRisk: plan.requiresForce,
+            technical: [GUIInfoRow("Drive UUID", plan.volumeUUID), GUIInfoRow("Signature", "Verified")])
         pending = (preview, .migration(plan))
         return preview
     }

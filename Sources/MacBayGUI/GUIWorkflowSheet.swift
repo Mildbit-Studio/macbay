@@ -12,7 +12,7 @@ struct GUIWorkflowSheet: View {
             if let result = store.actionResult, !store.isExecutingAction {
                 Label(result.title, systemImage: result.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.title2.weight(.semibold)).foregroundStyle(result.succeeded ? .green : .orange)
-                ScrollView {
+                GUIFittingScrollView(maxHeight: 340) {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(result.messages.enumerated()), id: \.offset) { _, message in
                             Text(message).font(.callout).textSelection(.enabled)
@@ -20,10 +20,11 @@ struct GUIWorkflowSheet: View {
                         ForEach(Array(Set(result.paths)).sorted(), id: \.self) { path in
                             GUIPathActions(path: path, demo: store.isDemo)
                         }
+                        technicalDetails(rows: [], messages: result.technicalMessages)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 HStack {
-                    Text(store.isFinalizingAction ? "Refreshing storage, Diagnostics, and History…" : "Workflow, Diagnostics, and History refreshed.")
+                    Text(store.isFinalizingAction ? "Updating the app list and storage…" : "The app list and storage are up to date.")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if result.canOpenRecovery {
@@ -36,25 +37,22 @@ struct GUIWorkflowSheet: View {
                         .disabled(store.isFinalizingAction)
                 }
             } else if let preview = store.actionPreview {
-                HStack {
+                HStack(alignment: .firstTextBaseline) {
                     GUIPageHeading(title: preview.detail.title, subtitle: preview.detail.subtitle)
-                    GUIBadge(title: store.isDemo ? "Demo" : store.isExecutingAction ? "In Progress" : "Preview", color: .blue)
+                    GUIBadge(title: store.isDemo ? "Demo" : store.isExecutingAction ? "In Progress" : "Nothing changed yet", color: .blue)
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 17) {
-                        GUIPanel {
-                            Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 13) {
-                                ForEach(preview.detail.rows) { row in
-                                    GridRow {
-                                        Text(row.label).foregroundStyle(.secondary).frame(width: 145, alignment: .leading)
-                                        Text(row.value).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                                    }.font(.callout)
-                                }
-                            }
+                GUIFittingScrollView(maxHeight: 280) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        GUIPanel { rows(preview.detail.rows) }
+                        ForEach(preview.detail.warnings, id: \.self) { warning in
+                            Label(warning, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         }
                         ForEach(Array(preview.detail.messages.enumerated()), id: \.offset) { _, message in
-                            Text(message).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                            Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        technicalDetails(rows: preview.detail.technicalRows, messages: preview.detail.technicalMessages)
                     }
                 }
                 if store.isExecutingAction {
@@ -62,7 +60,7 @@ struct GUIWorkflowSheet: View {
                         if let fraction = store.actionProgress.fraction { ProgressView(value: fraction) }
                         else { ProgressView().controlSize(.small) }
                         Text(store.actionProgress.message).font(.callout)
-                        Text("Keep MacBay open and the original drive connected until this finishes.")
+                        Text("Keep MacBay open and the drive connected until this finishes.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else {
@@ -70,13 +68,12 @@ struct GUIWorkflowSheet: View {
                         Label(preview.blockedReason ?? "Free enough space and review a new preview before continuing.", systemImage: "exclamationmark.triangle")
                             .font(.callout).foregroundStyle(.orange)
                     }
-                    Toggle(store.isDemo ? "I reviewed this simulated action." : "I reviewed these paths and understand this action changes files.",
-                           isOn: $reviewed)
+                    Toggle(preview.reviewStatement ?? "I checked the details above and want to make these changes.", isOn: $reviewed)
                     if preview.requiresVendorFinished {
-                        Toggle("The vendor update is complete and the app is closed.", isOn: $vendorFinished)
+                        Toggle("The app is updated and closed.", isOn: $vendorFinished)
                     }
                     if preview.requiresRiskAcknowledgment {
-                        Toggle("I accept the compatibility warnings and possible relocation prompts.", isOn: $acknowledgesRisks)
+                        Toggle("I read the warnings and want to continue anyway.", isOn: $acknowledgesRisks)
                     }
                     if preview.requiresCacheRemovalConfirmation {
                         Toggle("Remove these selected caches permanently. Apps can recreate them.", isOn: $confirmsCacheRemoval)
@@ -103,7 +100,7 @@ struct GUIWorkflowSheet: View {
             }
         }
         .font(.callout)
-        .padding(20).frame(width: 680, height: 680)
+        .padding(20).frame(width: 560).fixedSize(horizontal: false, vertical: true)
         .background(GUISheetTerminationPolicy())
         .interactiveDismissDisabled(store.isExecutingAction || store.isFinalizingAction)
         .onExitCommand { store.dismissAction() }
@@ -114,5 +111,46 @@ struct GUIWorkflowSheet: View {
             confirmsCacheRemoval = false
             confirmsXcodeRemoval = false
         }
+    }
+
+    private func rows(_ rows: [GUIInfoRow]) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 10) {
+            ForEach(rows) { row in
+                GridRow {
+                    Text(row.label).foregroundStyle(.secondary).frame(width: 145, alignment: .leading)
+                    Text(row.value).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func technicalDetails(rows details: [GUIInfoRow], messages: [String]) -> some View {
+        if !details.isEmpty || !messages.isEmpty {
+            DisclosureGroup("Technical Details") {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !details.isEmpty { rows(details) }
+                    ForEach(Array(messages.enumerated()), id: \.offset) { _, message in
+                        Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }.font(.caption).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// Takes the height of its content and scrolls only past `maxHeight`, so buttons stay on small screens.
+private struct GUIFittingScrollView<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let content: Content
+    @State private var contentHeight: CGFloat = 1
+    var body: some View {
+        ScrollView {
+            content.background(GeometryReader { geometry in
+                Color.clear.onAppear { contentHeight = geometry.size.height }
+                    .onChange(of: geometry.size.height) { contentHeight = $0 }
+            })
+        }.frame(height: min(max(contentHeight, 1), maxHeight))
     }
 }

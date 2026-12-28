@@ -113,14 +113,22 @@ public struct GUIPreview: Identifiable, Sendable {
     public let rows: [GUIInfoRow]
     public let messages: [String]
     public let needsReview: Bool
+    public let warnings: [String]
+    /// Paths, identifiers, and engine output. Always available, but folded away.
+    public let technicalRows: [GUIInfoRow]
+    public let technicalMessages: [String]
 
     public init(title: String, subtitle: String, rows: [GUIInfoRow], messages: [String] = [],
-                needsReview: Bool = false) {
+                needsReview: Bool = false, warnings: [String] = [], technicalRows: [GUIInfoRow] = [],
+                technicalMessages: [String] = []) {
         self.title = title
         self.subtitle = subtitle
         self.rows = rows
         self.messages = messages
         self.needsReview = needsReview
+        self.warnings = warnings
+        self.technicalRows = technicalRows
+        self.technicalMessages = technicalMessages
     }
 }
 

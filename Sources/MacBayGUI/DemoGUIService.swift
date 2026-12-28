@@ -66,13 +66,13 @@ public actor DemoGUIService: GUIServiceProtocol {
         let existing = workflowRecords.first { $0.sourcePath == request.appPath }
         guard existing == request.expectedRecord else { throw GUIError.unavailable("Demo workflow changed. Refresh before retrying.") }
         guard request.action != .finish || existing != nil else { throw GUIError.unavailable("No demo workflow to finish.") }
+        let name = URL(fileURLWithPath: request.appPath).deletingPathExtension().lastPathComponent
         let preview = GUIActionPreview(kind: .update(request.action),
-            detail: GUIPreview(title: request.action == .finish ? "Finish App Update" : "Prepare App Update",
-                subtitle: "Sample data. This action is simulated and never changes real files.",
-                rows: [GUIInfoRow("Application", URL(fileURLWithPath: request.appPath).lastPathComponent),
-                       GUIInfoRow("Local path", request.appPath), GUIInfoRow("Original drive", "KLEVV SSD"),
-                       GUIInfoRow("Copy size", "600 MB"), GUIInfoRow("Signature", "Demo verification")],
-                messages: ["Prepare → Vendor update → Finish. Real workflows recheck paths, signatures, locks, and space."]),
+            detail: GUIPreview(title: request.action == .finish ? "Return \(name) to KLEVV SSD?" : "Get \(name) ready to update?",
+                subtitle: request.action == .finish ? "Do this after you update and quit \(name)."
+                                                    : "MacBay moves it to this Mac so its own updater can run.",
+                rows: [GUIInfoRow("Current version", "1.0"), GUIInfoRow("Drive", "KLEVV SSD"), GUIInfoRow("App size", "600 MB")],
+                technicalRows: [GUIInfoRow("Local app path", request.appPath), GUIInfoRow("Signature", "Demo verification")]),
             confirmTitle: "Simulate Action")
         pendingAction = (preview, .update(request))
         return preview
@@ -126,18 +126,16 @@ public actor DemoGUIService: GUIServiceProtocol {
         guard app.isRestore || volumePath != nil else {
             throw GUIError.unavailable("Choose an external drive.")
         }
-        let detail = GUIPreview(title: app.isRestore ? "Restore Preview" : "Move Preview",
-            subtitle: "Sample data. No real files are read or changed.",
-            rows: [GUIInfoRow("Application", app.displayName),
-                   GUIInfoRow("Source", app.isRestore ? app.externalPath ?? app.path : app.path),
-                   GUIInfoRow("Destination", app.isRestore ? app.path : (volumePath ?? "") + "/MacBay/Applications/" + app.name),
-                   GUIInfoRow("Copy size", GUIFormat.bytes(app.sizeBytes)),
-                   GUIInfoRow("Destination free", GUIFormat.bytes(app.isRestore ? GUIExamples.status.internalVolume.availableBytes : GUIExamples.status.externalVolumes[0].availableBytes))],
-            messages: ["The original application path is preserved.", "App update compatibility requires separate verification."],
-            needsReview: app.state == .review)
         let action: ApplicationMigrationAction = app.isRestore ? .restore : .move
-        let preview = GUIActionPreview(kind: .migration(action), detail: detail, confirmTitle: "Simulate Migration",
-                                       requiresRiskAcknowledgment: app.state == .review)
+        let external = app.externalPath ?? (volumePath ?? "") + "/MacBay/Applications/" + app.name
+        let size = app.sizeBytes ?? 0
+        let free = app.isRestore ? GUIExamples.status.internalVolume.availableBytes : GUIExamples.status.externalVolumes[0].availableBytes
+        let report = MigrationResult(operation: action.rawValue, name: app.name,
+            sourcePath: app.isRestore ? external : app.path, destinationPath: app.isRestore ? app.path : external,
+            sizeBytes: size, dryRun: true, messages: [])
+        let preview = GUIMoveWorkflow.preview(app: app, driveName: "KLEVV SSD", report: report,
+            space: .init(available: free, freeAfterCopy: Int64(free) - Int64(size), shortfall: 0, isSufficient: true),
+            requiresRisk: app.state == .review, technical: [GUIInfoRow("Drive UUID", "DEMO-VOLUME")])
         pendingAction = (preview, .migration(action, app.path))
         return preview
     }
